@@ -26,16 +26,20 @@ class ChannelConfig:
     seed: int = 0
 
     def __post_init__(self) -> None:
-        if self.gain < 0:
+        if not isinstance(self.gain, (int, float)) or not math.isfinite(self.gain) or self.gain < 0:
             raise BabelRadioError(
                 ErrorCode.CHANNEL_CONFIG,
-                "gain must be non-negative",
+                "gain must be a finite non-negative number",
                 details={"gain": self.gain},
             )
-        if self.noise_std < 0:
+        if (
+            not isinstance(self.noise_std, (int, float))
+            or not math.isfinite(self.noise_std)
+            or self.noise_std < 0
+        ):
             raise BabelRadioError(
                 ErrorCode.CHANNEL_CONFIG,
-                "noise_std must be non-negative",
+                "noise_std must be a finite non-negative number",
                 details={"noise_std": self.noise_std},
             )
 
