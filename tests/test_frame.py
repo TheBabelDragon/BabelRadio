@@ -45,3 +45,17 @@ def test_from_dict_hash_mismatch() -> None:
     with pytest.raises(BabelRadioError) as ei:
         Frame.from_dict(data)
     assert ei.value.code == ErrorCode.TRACE_CORRUPT
+
+
+def test_frame_metadata_json_lists() -> None:
+    """to_dict must emit plain list (not tuple) for nested sequences."""
+    header = FrameHeader(sequence=0, timestamp_ns=TimestampNs(0), length=0)
+    frame = Frame(header=header, payload=b"", metadata={"tags": ["a", "b"], "n": {"x": 1}})
+    data = frame.to_dict()
+    assert isinstance(data["metadata"], dict)
+    assert isinstance(data["metadata"]["tags"], list)
+    assert data["metadata"]["tags"] == ["a", "b"]
+    assert data["metadata"]["n"]["x"] == 1
+    # returned frame.metadata remains immutable
+    with pytest.raises(TypeError):
+        frame.metadata["tags"] = []  # type: ignore[index]

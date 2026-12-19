@@ -26,11 +26,23 @@ class ErrorCode(str, Enum):
     SEQUENCE_GAP = "sequence_gap"
     SEQUENCE_REORDER = "sequence_reorder"
     TIMESTAMP_REGRESSION = "timestamp_regression"
+    FRAME_TRUNCATED = "frame_truncated"
+    CRC_MISMATCH = "crc_mismatch"
+    UNSUPPORTED_VERSION = "unsupported_version"
 
     # Trace / replay
     TRACE_CORRUPT = "trace_corrupt"
     REPLAY_MISMATCH = "replay_mismatch"
     TRACE_EMPTY = "trace_empty"
+
+    # PHY / baseband
+    INVALID_SAMPLE = "invalid_sample"
+    INVALID_SAMPLE_RATE = "invalid_sample_rate"
+    INCOMPLETE_SYMBOL = "incomplete_symbol"
+    DEMOD_FAILED = "demod_failed"
+    BIT_ALIGNMENT = "bit_alignment"
+    CHANNEL_CONFIG = "channel_config"
+    PIPELINE_CORRUPT = "pipeline_corrupt"
 
     # General
     CONFIG_INVALID = "config_invalid"

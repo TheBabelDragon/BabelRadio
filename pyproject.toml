@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "babelradio"
-version = "0.1.0"
+version = "0.2.0"
 description = "Hardware-independent communications substrate for RF, optical, and software-defined radio systems."
 readme = "README.md"
 license = { text = "MIT" }
@@ -54,7 +54,7 @@ target-version = "py310"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
-ignore = ["B027"]  # intentional optional hooks on RadioBackend ABC
+ignore = ["B027", "B008"]
 
 [tool.mypy]
 python_version = "3.10"

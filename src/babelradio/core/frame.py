@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from babelradio.core.types import TimestampNs
+from babelradio.core.types import TimestampNs, freeze_metadata, thaw_metadata
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,17 +40,20 @@ class Frame:
 
     The frame is the unit of identity for record/replay. Two frames are
     considered identical when their headers and payloads match byte-for-byte.
+    ``metadata`` is recursively frozen so callers cannot mutate nested
+    structures through the returned reference.
     """
 
     header: FrameHeader
     payload: bytes
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if len(self.payload) != self.header.length:
             raise ValueError(
                 f"payload length {len(self.payload)} != header.length {self.header.length}"
             )
+        object.__setattr__(self, "metadata", freeze_metadata(dict(self.metadata)))
 
     @property
     def sequence(self) -> int:
@@ -70,14 +74,14 @@ class Frame:
         return h.hexdigest()
 
     def to_dict(self) -> dict[str, Any]:
-        """Serializable representation for traces."""
+        """Serializable representation for traces (plain dict/list JSON tree)."""
         return {
             "sequence": self.header.sequence,
             "timestamp_ns": int(self.header.timestamp_ns),
             "length": self.header.length,
             "flags": self.header.flags,
             "payload_hex": self.payload.hex(),
-            "metadata": dict(self.metadata),
+            "metadata": thaw_metadata(self.metadata),
             "content_hash": self.content_hash(),
         }
 
