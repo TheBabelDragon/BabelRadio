@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "babelradio"
-version = "0.2.0"
+version = "0.3.0"
 description = "Hardware-independent communications substrate for RF, optical, and software-defined radio systems."
 readme = "README.md"
 license = { text = "MIT" }

@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/TheBabelDragon/BabelRadio/actions/workflows/ci.yml/badge.svg)](https://github.com/TheBabelDragon/BabelRadio/actions/workflows/ci.yml)
 
-Version **0.2.0** — baseband PHY, versioned wire-frame transport, CRC-32C integrity.
+Version **0.3.0** — link fragmentation, stop-and-wait ARQ, protocol adapters.
 
 ## What this is
 
@@ -16,9 +16,12 @@ Version **0.2.0** — baseband PHY, versioned wire-frame transport, CRC-32C inte
 - End-to-end pipeline: payload → frame → **serialize** → modulate → channel → demodulate → **deserialize + CRC** → frame
 - Receiver reconstructs frames **exclusively** from recovered bytes (no TX side channel)
 - Numeric validation: NaN/inf sample rates, IQ samples, gain, and noise rejected
+- **Link fragmentation & reassembly** with bounded incomplete-message limits
+- **Stop-and-wait ARQ** (caller-driven timeouts; no background timers)
+- **Protocol adapters** — Passthrough and structured binary messages
 - Typed errors; no silent decode failures
 
-No physical radio is required for v0.2.
+No physical radio is required for v0.3.
 
 ## Modules
 
@@ -26,9 +29,9 @@ No physical radio is required for v0.2.
 |--------|----------------|
 | `babelradio.core` | Frames, wire serialize/deserialize, lifecycle, SimulatedBackend |
 | `babelradio.phy` | SampleBlock, BPSK/QPSK, SoftwareChannel |
-| `babelradio.pipeline` | End-to-end baseband encode → channel → decode |
-| `babelradio.link` | Framing, sequence & timestamp tracking |
-| `babelradio.protocol` | Pluggable protocol adapters |
+| `babelradio.pipeline` | End-to-end wire-frame encode → channel → CRC-verified decode |
+| `babelradio.link` | Framing, fragmentation, stop-and-wait ARQ |
+| `babelradio.protocol` | ProtocolAdapter, Passthrough, BinaryMessage |
 | `babelradio.identity` | Identity & authentication contracts |
 | `babelradio.net` | Packet / network abstractions |
 | `babelradio.trace` | Capture, replay, provenance |
@@ -45,9 +48,10 @@ pip install -e ".[dev]"
 pytest -v
 python examples/simulate_tx_rx.py
 python examples/baseband_loopback.py
+python examples/reliable_link.py
 ```
 
-### Baseband loopback (wire transport)
+### Baseband loopback
 
 ```python
 from babelradio.pipeline import BasebandPipeline
@@ -60,7 +64,7 @@ pipe = BasebandPipeline(
 result = pipe.run(b"hello baseband")
 assert result.verified
 assert result.recovered_frame.payload == b"hello baseband"
-# sequence and timestamp were carried on the wire and verified via CRC-32C
+# sequence/timestamp recovered from the wire, not a TX side channel
 assert result.recovered_frame.sequence == result.original_frame.sequence
 ```
 

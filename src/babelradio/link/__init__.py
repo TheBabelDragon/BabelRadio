@@ -1,10 +1,28 @@
-"""babelradio-link — framing, link state, sequencing, reliability."""
+"""babelradio-link — framing, sequencing, fragmentation, reliability."""
 
 from __future__ import annotations
 
 from babelradio.core.errors import BabelRadioError, ErrorCode
 from babelradio.core.frame import Frame
 from babelradio.core.types import TimestampNs
+from babelradio.link.arq import (
+    ARQConfig,
+    ARQEvent,
+    ARQState,
+    StopAndWaitARQ,
+    pack_ack,
+    unpack_control,
+)
+from babelradio.link.fragment import (
+    FragmentConfig,
+    Fragmenter,
+    FragmentHeader,
+    Reassembler,
+    ReassemblyResult,
+    ReassemblyStatus,
+    pack_fragment_payload,
+    unpack_fragment_payload,
+)
 
 
 class SequenceTracker:
@@ -111,4 +129,18 @@ __all__ = [
     "SequenceTracker",
     "TimestampTracker",
     "Framer",
+    "FragmentConfig",
+    "FragmentHeader",
+    "Fragmenter",
+    "Reassembler",
+    "ReassemblyResult",
+    "ReassemblyStatus",
+    "pack_fragment_payload",
+    "unpack_fragment_payload",
+    "ARQConfig",
+    "ARQEvent",
+    "ARQState",
+    "StopAndWaitARQ",
+    "pack_ack",
+    "unpack_control",
 ]
