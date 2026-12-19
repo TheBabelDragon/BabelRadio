@@ -1,0 +1,67 @@
+"""Typed errors and structured diagnostics for BabelRadio."""
+
+from __future__ import annotations
+
+from enum import Enum
+from typing import Any
+
+
+class ErrorCode(str, Enum):
+    """Canonical error codes. Stable for diagnostics and logging."""
+
+    # Lifecycle
+    INVALID_STATE = "invalid_state"
+    NOT_CONFIGURED = "not_configured"
+    NOT_ARMED = "not_armed"
+    ALREADY_RUNNING = "already_running"
+    NOT_RUNNING = "not_running"
+
+    # Authorization / safety
+    TRANSMIT_NOT_AUTHORIZED = "transmit_not_authorized"
+    BACKEND_NOT_AUTHORIZED = "backend_not_authorized"
+    CAPABILITY_MISSING = "capability_missing"
+
+    # Framing / pipeline
+    INVALID_FRAME = "invalid_frame"
+    SEQUENCE_GAP = "sequence_gap"
+    SEQUENCE_REORDER = "sequence_reorder"
+    TIMESTAMP_REGRESSION = "timestamp_regression"
+
+    # Trace / replay
+    TRACE_CORRUPT = "trace_corrupt"
+    REPLAY_MISMATCH = "replay_mismatch"
+    TRACE_EMPTY = "trace_empty"
+
+    # General
+    CONFIG_INVALID = "config_invalid"
+    INTERNAL = "internal"
+    NOT_IMPLEMENTED = "not_implemented"
+
+
+class BabelRadioError(Exception):
+    """Base exception with structured diagnostics."""
+
+    def __init__(
+        self,
+        code: ErrorCode,
+        message: str,
+        *,
+        details: dict[str, Any] | None = None,
+        cause: Exception | None = None,
+    ) -> None:
+        self.code = code
+        self.message = message
+        self.details = details or {}
+        self.cause = cause
+        super().__init__(f"[{code.value}] {message}")
+
+    def to_dict(self) -> dict[str, Any]:
+        """Structured diagnostic payload."""
+        payload: dict[str, Any] = {
+            "code": self.code.value,
+            "message": self.message,
+            "details": self.details,
+        }
+        if self.cause is not None:
+            payload["cause"] = str(self.cause)
+        return payload
