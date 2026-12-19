@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from babelradio.core.errors import BabelRadioError, ErrorCode
-from babelradio.core.frame import Frame, FrameHeader
+from babelradio.core.frame import Frame
 from babelradio.core.types import TimestampNs
 
 
