@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import struct
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -37,11 +38,12 @@ class SampleBlock:
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        if self.sample_rate_hz <= 0:
+        rate = self.sample_rate_hz
+        if not isinstance(rate, (int, float)) or not math.isfinite(rate) or rate <= 0:
             raise BabelRadioError(
                 ErrorCode.INVALID_SAMPLE_RATE,
-                "sample_rate_hz must be positive",
-                details={"sample_rate_hz": self.sample_rate_hz},
+                "sample_rate_hz must be a finite positive number",
+                details={"sample_rate_hz": rate},
             )
         for i, s in enumerate(self.samples):
             if not isinstance(s, complex):
@@ -60,11 +62,11 @@ class SampleBlock:
                     f"sample {i} is not numeric",
                     details={"index": i, "type": type(s).__name__},
                 )
-            if not (s.real == s.real and s.imag == s.imag):
+            if not (math.isfinite(s.real) and math.isfinite(s.imag)):
                 raise BabelRadioError(
                     ErrorCode.INVALID_SAMPLE,
-                    f"sample {i} contains NaN",
-                    details={"index": i},
+                    f"sample {i} contains NaN or infinity",
+                    details={"index": i, "real": s.real, "imag": s.imag},
                 )
 
     @property
@@ -87,7 +89,7 @@ class SampleBlock:
             sample_rate_hz=sample_rate_hz,
             timestamp_ns=timestamp_ns,
             channel_id=channel_id,
-            metadata=metadata or {},
+            metadata=dict(metadata or {}),
         )
 
     def to_interleaved_f64(self) -> bytes:
@@ -123,7 +125,7 @@ class SampleBlock:
             sample_rate_hz=sample_rate_hz,
             timestamp_ns=timestamp_ns,
             channel_id=channel_id,
-            metadata=metadata or {},
+            metadata=dict(metadata or {}),
         )
 
     def scale(self, gain: float) -> SampleBlock:
