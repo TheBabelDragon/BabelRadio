@@ -12,7 +12,7 @@
 - Comprehensive tests and baseband_loopback example
 - Package version 0.2.0
 
-## v0.3 — Link reliability & protocol adapters (current)
+## v0.3 — Link reliability & protocol adapters (complete)
 
 - Deterministic fragmentation / bounded reassembly
 - Stop-and-wait ARQ (caller-driven timeouts, ACK/NACK)
@@ -20,7 +20,15 @@
 - Fragmented messages through existing PHY + CRC wire path
 - Package version 0.3.0
 
-## v0.4 — First hardware backend path
+## v0.4 — First hardware backend path (current)
+
+- `transmit_samples` / `receive_samples` on RadioBackend
+- SoapySDRBackend (lazy import, CF32, capability discovery)
+- Fake SoapySDR unit tests; optional hardware smoke tests
+- Receive-only default; explicit TX authorization
+- Package version 0.4.0
+
+## v0.5 — Hardware validation & multi-device
 
 - Sample streaming into a reference SDR/hardware adapter behind RadioBackend
 
