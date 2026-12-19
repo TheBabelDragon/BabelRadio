@@ -26,6 +26,9 @@ class ErrorCode(str, Enum):
     SEQUENCE_GAP = "sequence_gap"
     SEQUENCE_REORDER = "sequence_reorder"
     TIMESTAMP_REGRESSION = "timestamp_regression"
+    FRAME_TRUNCATED = "frame_truncated"
+    CRC_MISMATCH = "crc_mismatch"
+    UNSUPPORTED_VERSION = "unsupported_version"
 
     # Trace / replay
     TRACE_CORRUPT = "trace_corrupt"
