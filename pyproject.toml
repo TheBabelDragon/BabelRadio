@@ -54,6 +54,7 @@ target-version = "py310"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["B027"]  # intentional optional hooks on RadioBackend ABC
 
 [tool.mypy]
 python_version = "3.10"
