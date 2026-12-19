@@ -11,13 +11,13 @@ from babelradio.phy.bits import (
 from babelradio.phy.channel import ChannelConfig, SoftwareChannel
 from babelradio.phy.modulation import (
     BPSK_CONSTELLATION,
+    QPSK_CONSTELLATION,
     BPSKDemodulator,
     BPSKModulator,
     Demodulator,
     DigitalDemodulator,
     DigitalModulator,
     Modulator,
-    QPSK_CONSTELLATION,
     QPSKDemodulator,
     QPSKModulator,
 )
