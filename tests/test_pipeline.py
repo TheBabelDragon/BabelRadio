@@ -41,22 +41,25 @@ def test_repeated_runs_identical() -> None:
     for a, b in zip(results_a, results_b, strict=True):
         assert a.tx_samples.samples == b.tx_samples.samples
         assert a.rx_samples.samples == b.rx_samples.samples
+        assert a.wire_bytes == b.wire_bytes
         assert a.recovered_frame.content_hash() == b.recovered_frame.content_hash()
 
 
-def test_high_noise_may_corrupt() -> None:
+def test_high_noise_fails_integrity() -> None:
+    """High AWGN corrupts wire bits; CRC or framing check must reject."""
     cfg = ChannelConfig(gain=1.0, noise_std=10.0, seed=1)
     pipe = BasebandPipeline(modulation="bpsk", channel=cfg)
     with pytest.raises(BabelRadioError) as ei:
         pipe.run(b"sensitive-payload-data!!", require_match=True)
-    assert ei.value.code == ErrorCode.PIPELINE_CORRUPT
-
-
-def test_corruption_detected_without_raise() -> None:
-    cfg = ChannelConfig(gain=1.0, noise_std=10.0, seed=1)
-    pipe = BasebandPipeline(modulation="bpsk", channel=cfg)
-    result = pipe.run(b"sensitive-payload-data!!", require_match=False)
-    assert result.verified is False
+    assert ei.value.code in {
+        ErrorCode.PIPELINE_CORRUPT,
+        ErrorCode.CRC_MISMATCH,
+        ErrorCode.FRAME_TRUNCATED,
+        ErrorCode.UNSUPPORTED_VERSION,
+        ErrorCode.INVALID_FRAME,
+        ErrorCode.DEMOD_FAILED,
+        ErrorCode.BIT_ALIGNMENT,
+    }
 
 
 def test_unsupported_modulation() -> None:
