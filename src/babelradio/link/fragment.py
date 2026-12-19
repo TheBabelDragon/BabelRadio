@@ -226,6 +226,87 @@ class Fragmenter:
         return frames
 
 
+def expected_fragment_count(total_length: int, max_payload: int) -> int:
+    """Canonical fragment count for a message of total_length bytes."""
+    if total_length < 0:
+        raise BabelRadioError(
+            ErrorCode.FRAGMENT_INVALID,
+            "total_length must be non-negative",
+            details={"total_length": total_length},
+        )
+    if total_length == 0:
+        return 1
+    return (total_length + max_payload - 1) // max_payload
+
+
+def validate_fragment_geometry(
+    header: FragmentHeader,
+    chunk: bytes,
+    *,
+    max_payload: int,
+    max_message_size: int,
+) -> None:
+    """Reject impossible or oversized fragment declarations and chunks."""
+    if header.total_length > max_message_size:
+        raise BabelRadioError(
+            ErrorCode.MESSAGE_TOO_LARGE,
+            "fragment declares total_length above max_message_size",
+            details={"total_length": header.total_length, "max": max_message_size},
+        )
+    if len(chunk) > max_payload:
+        raise BabelRadioError(
+            ErrorCode.FRAGMENT_INVALID,
+            "chunk exceeds max_payload",
+            details={"chunk_len": len(chunk), "max_payload": max_payload},
+        )
+    expected = expected_fragment_count(header.total_length, max_payload)
+    if header.fragment_count != expected:
+        raise BabelRadioError(
+            ErrorCode.FRAGMENT_INVALID,
+            "fragment_count inconsistent with total_length and max_payload",
+            details={
+                "fragment_count": header.fragment_count,
+                "expected": expected,
+                "total_length": header.total_length,
+                "max_payload": max_payload,
+            },
+        )
+    if header.total_length == 0:
+        if len(chunk) != 0:
+            raise BabelRadioError(
+                ErrorCode.FRAGMENT_INVALID,
+                "empty message fragment must carry an empty chunk",
+                details={"chunk_len": len(chunk)},
+            )
+        return
+    # Non-final fragments must be full size; final fragment is the remainder.
+    if header.fragment_index < header.fragment_count - 1:
+        if len(chunk) != max_payload:
+            raise BabelRadioError(
+                ErrorCode.FRAGMENT_INVALID,
+                "non-final fragment chunk must equal max_payload",
+                details={
+                    "fragment_index": header.fragment_index,
+                    "chunk_len": len(chunk),
+                    "max_payload": max_payload,
+                },
+            )
+    else:
+        remainder = header.total_length % max_payload
+        expected_last = max_payload if remainder == 0 else remainder
+        if len(chunk) != expected_last:
+            raise BabelRadioError(
+                ErrorCode.FRAGMENT_INVALID,
+                "final fragment chunk length does not match remainder",
+                details={
+                    "chunk_len": len(chunk),
+                    "expected_last": expected_last,
+                    "total_length": header.total_length,
+                    "max_payload": max_payload,
+                },
+            )
+
+
 class ReassemblyStatus(str, Enum):
     """Outcome of offering a fragment to the reassembler."""
 
@@ -250,6 +331,7 @@ class _Incomplete:
     fragment_count: int
     chunks: dict[int, bytes]
     received: int = 0
+    accumulated_bytes: int = 0
 
 
 class Reassembler:
@@ -270,19 +352,26 @@ class Reassembler:
     def reset(self) -> None:
         self._incomplete.clear()
 
+    def _drop(self, message_id: int) -> None:
+        self._incomplete.pop(message_id, None)
+
     def offer(self, frame: Frame) -> ReassemblyResult:
         """Ingest one fragment-bearing frame; return completion status."""
         header, chunk = unpack_fragment_payload(frame.payload)
 
-        if header.total_length > self._config.max_message_size:
-            raise BabelRadioError(
-                ErrorCode.MESSAGE_TOO_LARGE,
-                "fragment declares total_length above max_message_size",
-                details={
-                    "total_length": header.total_length,
-                    "max": self._config.max_message_size,
-                },
+        # Geometry / size checks before allocating incomplete state.
+        try:
+            validate_fragment_geometry(
+                header,
+                chunk,
+                max_payload=self._config.max_payload,
+                max_message_size=self._config.max_message_size,
             )
+        except BabelRadioError:
+            # Invalid terminal/geometry must not leave a poisoned incomplete entry.
+            if header.message_id in self._incomplete:
+                self._drop(header.message_id)
+            raise
 
         entry = self._incomplete.get(header.message_id)
         if entry is None:
@@ -335,8 +424,34 @@ class Reassembler:
                 details={"fragment_index": header.fragment_index},
             )
 
+        # Resource accounting: reject overflow before storing.
+        new_total = entry.accumulated_bytes + len(chunk)
+        if new_total > entry.total_length:
+            self._drop(header.message_id)
+            raise BabelRadioError(
+                ErrorCode.FRAGMENT_INVALID,
+                "accumulated chunk bytes exceed total_length",
+                details={
+                    "message_id": header.message_id,
+                    "accumulated": new_total,
+                    "total_length": entry.total_length,
+                },
+            )
+        if new_total > self._config.max_message_size:
+            self._drop(header.message_id)
+            raise BabelRadioError(
+                ErrorCode.MESSAGE_TOO_LARGE,
+                "accumulated chunk bytes exceed max_message_size",
+                details={
+                    "message_id": header.message_id,
+                    "accumulated": new_total,
+                    "max": self._config.max_message_size,
+                },
+            )
+
         entry.chunks[header.fragment_index] = chunk
         entry.received += 1
+        entry.accumulated_bytes = new_total
 
         if entry.received < entry.fragment_count:
             return ReassemblyResult(
@@ -345,31 +460,36 @@ class Reassembler:
                 details={
                     "received": entry.received,
                     "fragment_count": entry.fragment_count,
+                    "accumulated_bytes": entry.accumulated_bytes,
                 },
             )
 
-        parts: list[bytes] = []
-        for i in range(entry.fragment_count):
-            if i not in entry.chunks:
+        # Assemble in order; always clear incomplete state on terminal outcome.
+        try:
+            parts: list[bytes] = []
+            for i in range(entry.fragment_count):
+                if i not in entry.chunks:
+                    raise BabelRadioError(
+                        ErrorCode.FRAGMENT_INCOMPLETE,
+                        f"missing fragment {i}",
+                        details={"message_id": header.message_id, "missing": i},
+                    )
+                parts.append(entry.chunks[i])
+            message = b"".join(parts)
+            if len(message) != entry.total_length:
                 raise BabelRadioError(
-                    ErrorCode.FRAGMENT_INCOMPLETE,
-                    f"missing fragment {i}",
-                    details={"message_id": header.message_id, "missing": i},
+                    ErrorCode.FRAGMENT_INVALID,
+                    "reassembled length does not match total_length",
+                    details={
+                        "message_id": header.message_id,
+                        "got": len(message),
+                        "expected": entry.total_length,
+                    },
                 )
-            parts.append(entry.chunks[i])
-        message = b"".join(parts)
-        if len(message) != entry.total_length:
-            del self._incomplete[header.message_id]
-            raise BabelRadioError(
-                ErrorCode.FRAGMENT_INVALID,
-                "reassembled length does not match total_length",
-                details={
-                    "message_id": header.message_id,
-                    "got": len(message),
-                    "expected": entry.total_length,
-                },
-            )
-        del self._incomplete[header.message_id]
+        except BabelRadioError:
+            self._drop(header.message_id)
+            raise
+        self._drop(header.message_id)
         return ReassemblyResult(
             status=ReassemblyStatus.COMPLETE,
             message_id=header.message_id,
