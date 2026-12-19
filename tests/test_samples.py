@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import MappingProxyType
+
 import pytest
 
 from babelradio.core.errors import BabelRadioError, ErrorCode
@@ -80,32 +82,34 @@ def test_mutable_list_not_retained() -> None:
     assert block.samples[0] == 1 + 0j
 
 
-def test_nested_metadata_isolated_from_input() -> None:
-    meta = {"outer": {"inner": 1}, "list": [1, 2]}
+def test_metadata_input_isolation() -> None:
+    """Mutating the original input dict must not affect stored metadata."""
+    meta: dict = {"outer": {"inner": 1}, "list": [1, 2]}
     block = SampleBlock.from_sequence([1 + 0j], sample_rate_hz=1e3, metadata=meta)
     meta["outer"]["inner"] = 99
     meta["list"].append(3)
+    meta["new"] = "x"
     assert block.metadata["outer"]["inner"] == 1
-    assert block.metadata["list"] == [1, 2]
+    assert list(block.metadata["list"]) == [1, 2]
+    assert "new" not in block.metadata
 
 
-def test_nested_metadata_isolated_from_block_ref() -> None:
+def test_metadata_returned_ref_immutable() -> None:
+    """Mutation through the returned metadata reference must be rejected."""
     block = SampleBlock.from_sequence(
-        [1 + 0j], sample_rate_hz=1e3, metadata={"outer": {"inner": 1}}
+        [1 + 0j], sample_rate_hz=1e3, metadata={"outer": {"inner": 1}, "list": [1, 2]}
     )
-    block.metadata["outer"]["inner"] = 42
-    # Re-read via a fresh view of the same object: frozen dataclass allows
-    # mutating the *contents* of the dict, so isolation is against the *input*.
-    # After deep-copy on init, mutating the block's own dict is possible but
-    # does not affect any other SampleBlock or the original input.
-    other = SampleBlock.from_sequence(
-        [1 + 0j], sample_rate_hz=1e3, metadata={"outer": {"inner": 1}}
-    )
-    assert other.metadata["outer"]["inner"] == 1
+    assert isinstance(block.metadata, MappingProxyType)
+    with pytest.raises(TypeError):
+        block.metadata["x"] = 1  # type: ignore[index]
+    with pytest.raises(TypeError):
+        block.metadata["outer"]["inner"] = 42  # type: ignore[index]
+    with pytest.raises((TypeError, AttributeError)):
+        block.metadata["list"].append(3)  # type: ignore[attr-defined]
 
 
-def test_sample_buffer_metadata_deepcopy() -> None:
-    meta = {"nested": {"k": "v"}}
+def test_sample_buffer_metadata_immutable() -> None:
+    meta: dict = {"nested": {"k": "v"}, "items": [1]}
     buf = SampleBuffer(
         data=b"",
         format=SampleFormat.BYTES,
@@ -114,4 +118,10 @@ def test_sample_buffer_metadata_deepcopy() -> None:
         metadata=meta,
     )
     meta["nested"]["k"] = "mutated"
+    meta["items"].append(2)
     assert buf.metadata["nested"]["k"] == "v"
+    assert list(buf.metadata["items"]) == [1]
+    with pytest.raises(TypeError):
+        buf.metadata["nested"]["k"] = "nope"  # type: ignore[index]
+    with pytest.raises(TypeError):
+        buf.metadata["x"] = 1  # type: ignore[index]
