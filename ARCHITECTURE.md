@@ -1,78 +1,77 @@
 # BabelRadio Architecture
 
-**Version:** 0.1.0  
-**Status:** Foundation (hardware-independent simulation)
+**Version:** 0.2.0  
+**Status:** Baseband PHY + deterministic loopback
 
 ## Purpose
 
-BabelRadio is a hardware-independent communications substrate for RF, optical, and software-defined radio systems. It defines the contracts, frame pipeline, lifecycle, and provenance model so that future hardware backends (SDR, LoRa, Wi-Fi research, optical, ESP32-class radios, etc.) plug in without rewriting the core.
+BabelRadio is a hardware-independent communications substrate for RF, optical, and software-defined radio systems. It defines the contracts, frame pipeline, lifecycle, and provenance model so that future hardware backends plug in without rewriting the core.
 
 This is **not** an LTE implementation and is not coupled to any chipset.
 
 ## Design principles
 
-1. **Hardware behind interfaces.** All physical or simulated radios implement `RadioBackend`. Deadline-critical work stays inside the backend.
-2. **No silent transmission.** Transmit requires an explicit `arm(authorize_transmit=True)` and a backend that advertises `Capability.TRANSMIT`.
-3. **Determinism first.** Simulated paths and record/replay produce identical canonical frames (verified by content hash).
-4. **Explicit lifecycle.** States: `UNINITIALIZED → CONFIGURED → ARMED → RUNNING → STOPPED` (with `FAULTED`). Invalid transitions raise typed errors.
-5. **Provenance.** Every frame carries sequence, monotonic timestamp, and a stable content hash suitable for ledgers and replay verification.
-6. **No placeholder hardware.** v0.1 ships only a simulated backend. Real backends will be separate, tested modules.
+1. **Hardware behind interfaces.** All physical or simulated radios implement `RadioBackend`.
+2. **No silent transmission.** Transmit requires explicit `arm(authorize_transmit=True)`.
+3. **Determinism first.** Simulated paths, record/replay, PHY modulation, and the software channel are reproducible.
+4. **Explicit lifecycle.** Invalid transitions raise typed errors.
+5. **Provenance.** Frames carry sequence, monotonic timestamp, and content hash.
+6. **No placeholder hardware.** v0.2 adds digital baseband PHY and a deterministic software channel, not SDR drivers.
+7. **No silent decode failures.** Corrupted payloads raise typed errors or report verified=False.
 
 ## Module boundaries
 
 | Module | Role |
 |--------|------|
-| `babelradio.core` | Device-independent interfaces, `Frame`, lifecycle, capabilities, typed errors, `RadioBackend`, `SimulatedBackend` |
-| `babelradio.phy` | Sample/symbol abstractions (`SampleBuffer`, `SampleFormat`), modulator/demodulator interfaces |
-| `babelradio.link` | Framing, `SequenceTracker`, `TimestampTracker`, `Framer` |
-| `babelradio.protocol` | Pluggable `ProtocolAdapter` (encode/decode application messages ↔ frames) |
-| `babelradio.identity` | `Identity`, `Authenticator` contracts (null/deny default) |
-| `babelradio.net` | Packet and network-interface abstractions over frames |
-| `babelradio.trace` | `TraceRecorder` / `TraceReplayer` — JSONL ledger, deterministic replay |
+| `babelradio.core` | Frames, lifecycle, capabilities, errors, backends |
+| `babelradio.phy` | SampleBlock, BPSK/QPSK, bit conversion, SoftwareChannel |
+| `babelradio.pipeline` | End-to-end payload → frame → modulate → channel → recover |
+| `babelradio.link` | Framing, SequenceTracker, TimestampTracker, Framer |
+| `babelradio.protocol` | ProtocolAdapter |
+| `babelradio.identity` | Identity, Authenticator |
+| `babelradio.net` | Packet abstractions |
+| `babelradio.trace` | TraceRecorder / TraceReplayer |
 
-## Canonical frame pipeline (v0.1)
+## v0.2 baseband path
 
 ```
-Application / ProtocolAdapter
+Payload bytes
         │
         ▼
-   Frame (header + payload + metadata)
+   Frame (sequence, timestamp, content hash)
         │
         ▼
-   Link Framer (sequence + timestamp validation)
+   PHY encode (BPSK or QPSK Gray constellation)
         │
         ▼
-   RadioBackend.transmit / receive
-        │
-        ├── SimulatedBackend  (in-process loopback)
-        └── (future) HardwareBackend
+   SampleBlock (complex IQ + rate + timestamp + channel_id)
         │
         ▼
-   TraceRecorder  →  JSONL ledger  →  TraceReplayer
+   SoftwareChannel (gain + optional seeded AWGN)
+        │
+        ▼
+   PHY decode → recovered bytes
+        │
+        ▼
+   Frame recovery + verification
 ```
 
-## Lifecycle & safety
+## QPSK constellation (Gray coded)
 
-- Transmission is impossible in `UNINITIALIZED`, `CONFIGURED`, or `STOPPED`.
-- `arm(authorize_transmit=True)` is required before any `transmit`.
-- Capability discovery is mandatory; missing capabilities raise `CAPABILITY_MISSING`.
-- All errors are instances of `BabelRadioError` with a stable `ErrorCode` and structured `details`.
+| Bits | I     | Q     |
+|------|-------|-------|
+| 00   | +1/√2 | +1/√2 |
+| 01   | −1/√2 | +1/√2 |
+| 11   | −1/√2 | −1/√2 |
+| 10   | +1/√2 | −1/√2 |
 
-## Acceptance criteria (v0.1)
+BPSK: 0 → +1+0j, 1 → −1+0j.
 
-- [x] Clean install from a fresh checkout (`pip install -e .`)
-- [x] Tests cover framing, sequence tracking, timestamps, lifecycle, and replay
-- [x] Simulated frames traverse the complete pipeline
-- [x] Recording and replay produce identical canonical frames (content-hash verified)
-- [x] No physical radio hardware required
-- [x] CI (pytest, mypy, ruff) on push/PR
+## Acceptance (v0.2)
 
-## Future backends (out of scope for v0.1)
-
-- SDR (SoapySDR / UHD adapters)
-- LoRa / sub-GHz
-- Optical / visible-light
-- Wi-Fi research monitors
-- ESP32 / embedded radio bridges
-
-Each will implement `RadioBackend` and may add PHY-specific modulators without changing the core frame or lifecycle contracts.
+- [x] BPSK and QPSK round-trips
+- [x] Deterministic software channel
+- [x] End-to-end pipeline with sequence/timestamp preservation
+- [x] Explicit errors on corruption / incomplete symbols
+- [x] Identical results for repeated runs with the same seed
+- [x] Example baseband_loopback.py
