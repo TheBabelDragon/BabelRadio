@@ -44,6 +44,18 @@ class ErrorCode(str, Enum):
     CHANNEL_CONFIG = "channel_config"
     PIPELINE_CORRUPT = "pipeline_corrupt"
 
+    # Link reliability (v0.3)
+    FRAGMENT_INVALID = "fragment_invalid"
+    FRAGMENT_CONFLICT = "fragment_conflict"
+    FRAGMENT_INCOMPLETE = "fragment_incomplete"
+    MESSAGE_TOO_LARGE = "message_too_large"
+    REASSEMBLY_LIMIT = "reassembly_limit"
+    ARQ_TIMEOUT = "arq_timeout"
+    ARQ_EXHAUSTED = "arq_exhausted"
+    ARQ_STALE = "arq_stale"
+    ARQ_MISMATCH = "arq_mismatch"
+    PROTOCOL_INVALID = "protocol_invalid"
+
     # General
     CONFIG_INVALID = "config_invalid"
     INTERNAL = "internal"
