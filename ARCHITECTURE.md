@@ -91,8 +91,11 @@ BPSK: 0 → +1+0j, 1 → −1+0j.
 - `SampleBlock` always stores a **fresh tuple** of complex samples. Caller-owned
   lists are normalized and discarded; every element is validated for NaN/inf
   after conversion (no early exit).
-- Metadata is **deep-copied** on construction so neither the input dict nor
-  nested structures remain shared.
+- Metadata on `Frame`, `SampleBlock`, and `SampleBuffer` is **recursively
+  frozen** (`MappingProxyType` for dicts, tuples for lists). Callers cannot
+  mutate nested structures through the returned reference; input objects are
+  also isolated. `Frame.to_dict()` thaws metadata to plain dict/list trees for
+  JSON-compatible trace/replay.
 - When `expected_bits` (or `expected_bytes`) is supplied to a demodulator, the
   recovered bit count must match **exactly**. Excess symbols are rejected —
   never silently truncated.

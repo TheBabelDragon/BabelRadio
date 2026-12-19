@@ -63,6 +63,8 @@ def test_metadata_not_shared() -> None:
     block = SampleBlock.from_sequence([1 + 0j], sample_rate_hz=1e3, metadata=meta)
     meta["k"] = "mutated"
     assert block.metadata["k"] == "v"
+    with pytest.raises(TypeError):
+        block.metadata["k"] = "nope"  # type: ignore[index]
 
 
 def test_sampleblock_constructor_metadata_not_shared() -> None:
@@ -70,20 +72,28 @@ def test_sampleblock_constructor_metadata_not_shared() -> None:
     block = SampleBlock(samples=(1 + 0j,), sample_rate_hz=1e3, metadata=meta)
     meta["k"] = "mutated"
     assert block.metadata["k"] == "v"
+    with pytest.raises(TypeError):
+        block.metadata["k"] = "nope"  # type: ignore[index]
 
 
 def test_frame_metadata_not_shared() -> None:
     from babelradio.core.frame import Frame, FrameHeader
     from babelradio.core.types import TimestampNs
 
-    meta = {"k": "v"}
+    meta = {"k": "v", "nested": {"a": 1}}
     frame = Frame(
         header=FrameHeader(sequence=0, timestamp_ns=TimestampNs(0), length=0),
         payload=b"",
         metadata=meta,
     )
     meta["k"] = "mutated"
+    meta["nested"]["a"] = 99
     assert frame.metadata["k"] == "v"
+    assert frame.metadata["nested"]["a"] == 1
+    with pytest.raises(TypeError):
+        frame.metadata["k"] = "nope"  # type: ignore[index]
+    with pytest.raises(TypeError):
+        frame.metadata["nested"]["a"] = 2  # type: ignore[index]
 
 
 def test_samplebuffer_nan_rate() -> None:
