@@ -50,6 +50,8 @@ class Frame:
             raise ValueError(
                 f"payload length {len(self.payload)} != header.length {self.header.length}"
             )
+        # Defensive copy so callers cannot mutate frame metadata via a shared dict.
+        object.__setattr__(self, "metadata", dict(self.metadata))
 
     @property
     def sequence(self) -> int:

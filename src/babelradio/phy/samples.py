@@ -68,6 +68,8 @@ class SampleBlock:
                     f"sample {i} contains NaN or infinity",
                     details={"index": i, "real": s.real, "imag": s.imag},
                 )
+        # Defensive copy so callers cannot mutate metadata via a shared dict.
+        object.__setattr__(self, "metadata", dict(self.metadata))
 
     @property
     def num_samples(self) -> int:
@@ -130,6 +132,12 @@ class SampleBlock:
 
     def scale(self, gain: float) -> SampleBlock:
         """Return a new block with samples multiplied by gain."""
+        if not isinstance(gain, (int, float)) or not math.isfinite(gain):
+            raise BabelRadioError(
+                ErrorCode.INVALID_SAMPLE,
+                "gain must be a finite number",
+                details={"gain": gain},
+            )
         return SampleBlock(
             samples=tuple(s * gain for s in self.samples),
             sample_rate_hz=self.sample_rate_hz,
@@ -152,5 +160,11 @@ class SampleBuffer:
     def __post_init__(self) -> None:
         if self.num_samples < 0:
             raise ValueError("num_samples must be non-negative")
-        if self.sample_rate_hz <= 0:
-            raise ValueError("sample_rate_hz must be positive")
+        rate = self.sample_rate_hz
+        if not isinstance(rate, (int, float)) or not math.isfinite(rate) or rate <= 0:
+            raise BabelRadioError(
+                ErrorCode.INVALID_SAMPLE_RATE,
+                "sample_rate_hz must be a finite positive number",
+                details={"sample_rate_hz": rate},
+            )
+        object.__setattr__(self, "metadata", dict(self.metadata))
