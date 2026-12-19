@@ -33,7 +33,12 @@ _ALLOWED: dict[BackendState, frozenset[BackendState]] = {
     ),
     BackendState.RUNNING: frozenset({BackendState.STOPPED, BackendState.FAULTED}),
     BackendState.STOPPED: frozenset(
-        {BackendState.ARMED, BackendState.CONFIGURED, BackendState.UNINITIALIZED, BackendState.FAULTED}
+        {
+            BackendState.ARMED,
+            BackendState.CONFIGURED,
+            BackendState.UNINITIALIZED,
+            BackendState.FAULTED,
+        }
     ),
     BackendState.FAULTED: frozenset({BackendState.UNINITIALIZED}),
 }
