@@ -10,6 +10,30 @@ from babelradio.core.frame import Frame, FrameHeader
 from babelradio.core.types import TimestampNs
 
 
+def _require_nonneg_int(name: str, value: Any) -> int:
+    """Coerce and validate a non-negative integer field."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        # Reject bool (subclass of int) and non-ints; do not accept float.
+        try:
+            if isinstance(value, float):
+                raise TypeError
+            coerced = int(value)
+        except (TypeError, ValueError) as exc:
+            raise BabelRadioError(
+                ErrorCode.PROTOCOL_INVALID,
+                f"{name} must be an integer",
+                details={"name": name, "value": repr(value)},
+            ) from exc
+        value = coerced
+    if value < 0:
+        raise BabelRadioError(
+            ErrorCode.PROTOCOL_INVALID,
+            f"{name} must be non-negative",
+            details={"name": name, "value": value},
+        )
+    return int(value)
+
+
 class ProtocolAdapter(ABC):
     """Pluggable protocol adapter.
 
@@ -57,6 +81,8 @@ class PassthroughAdapter(ProtocolAdapter):
                 "PassthroughAdapter expects bytes",
                 details={"type": type(message).__name__},
             )
+        sequence = _require_nonneg_int("sequence", sequence)
+        timestamp_ns = _require_nonneg_int("timestamp_ns", timestamp_ns)
         payload = bytes(message)
         header = FrameHeader(
             sequence=sequence,
@@ -96,7 +122,22 @@ class BinaryMessageAdapter(ProtocolAdapter):
                 "message must contain 'type' and 'body'",
                 details={"keys": sorted(message.keys())},
             )
-        msg_type = int(message["type"])
+        sequence = _require_nonneg_int("sequence", sequence)
+        timestamp_ns = _require_nonneg_int("timestamp_ns", timestamp_ns)
+        try:
+            msg_type = int(message["type"])
+        except (TypeError, ValueError) as exc:
+            raise BabelRadioError(
+                ErrorCode.PROTOCOL_INVALID,
+                "message type must be an integer",
+                details={"type": repr(message["type"])},
+            ) from exc
+        if isinstance(message["type"], bool):
+            raise BabelRadioError(
+                ErrorCode.PROTOCOL_INVALID,
+                "message type must be an integer",
+                details={"type": repr(message["type"])},
+            )
         body = message["body"]
         if not isinstance(body, (bytes, bytearray)):
             raise BabelRadioError(
