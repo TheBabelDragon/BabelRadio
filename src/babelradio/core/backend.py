@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Iterator
+from collections.abc import Iterator
+from typing import Any
 
 from babelradio.core.errors import BabelRadioError, ErrorCode
 from babelradio.core.frame import Frame, FrameHeader
@@ -72,11 +73,7 @@ class RadioBackend(ABC):
         self._on_reset()
         # Force path through allowed transitions
         while self.state != BackendState.UNINITIALIZED:
-            if self.state == BackendState.FAULTED:
-                self._lifecycle.transition(BackendState.UNINITIALIZED)
-            elif self.state == BackendState.STOPPED:
-                self._lifecycle.transition(BackendState.UNINITIALIZED)
-            elif self.state == BackendState.CONFIGURED:
+            if self.state in (BackendState.FAULTED, BackendState.STOPPED, BackendState.CONFIGURED):
                 self._lifecycle.transition(BackendState.UNINITIALIZED)
             elif self.state == BackendState.ARMED:
                 self._lifecycle.transition(BackendState.CONFIGURED)
@@ -198,9 +195,7 @@ class SimulatedBackend(RadioBackend):
         return seq
 
     def _do_transmit(self, frame: Frame) -> None:
-        # Ensure the frame has a coherent header; re-stamp if needed for determinism.
-        # We accept the caller-supplied frame as authoritative when it already has
-        # sequence/timestamp; otherwise we assign them.
+        # Accept the caller-supplied frame as authoritative.
         self._tx_queue.append(frame)
         # Loopback into RX so a single process can exercise full duplex simulation.
         self._rx_queue.append(frame)
@@ -210,7 +205,7 @@ class SimulatedBackend(RadioBackend):
             return None
         return self._rx_queue.pop(0)
 
-    def inject(self, payload: bytes, *, metadata: dict | None = None) -> Frame:
+    def inject(self, payload: bytes, *, metadata: dict[str, Any] | None = None) -> Frame:
         """Inject a frame into the RX path (for test / replay sources).
 
         Assigns deterministic sequence and timestamp.
@@ -223,7 +218,7 @@ class SimulatedBackend(RadioBackend):
         self._rx_queue.append(frame)
         return frame
 
-    def make_frame(self, payload: bytes, *, metadata: dict | None = None) -> Frame:
+    def make_frame(self, payload: bytes, *, metadata: dict[str, Any] | None = None) -> Frame:
         """Create a frame with deterministic sequence and timestamp (does not queue)."""
         seq = self._allocate_sequence()
         ts = self._advance_clock()
