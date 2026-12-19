@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import math
 import struct
 from collections.abc import Sequence
@@ -21,6 +22,34 @@ class SampleFormat(str, Enum):
     REAL_F32 = "real_f32"
     REAL_I16 = "real_i16"
     BYTES = "bytes"
+
+
+def _normalize_and_validate_samples(samples: Sequence[Any]) -> tuple[complex, ...]:
+    """Convert accepted numerics to complex and reject NaN/inf/unsupported types.
+
+    Always returns a fresh tuple so a caller-owned list cannot remain as the
+    SampleBlock storage.
+    """
+    out: list[complex] = []
+    for i, s in enumerate(samples):
+        if isinstance(s, complex):
+            c = s
+        elif isinstance(s, (int, float)):
+            c = complex(s)
+        else:
+            raise BabelRadioError(
+                ErrorCode.INVALID_SAMPLE,
+                f"sample {i} is not numeric",
+                details={"index": i, "type": type(s).__name__},
+            )
+        if not (math.isfinite(c.real) and math.isfinite(c.imag)):
+            raise BabelRadioError(
+                ErrorCode.INVALID_SAMPLE,
+                f"sample {i} contains NaN or infinity",
+                details={"index": i, "real": c.real, "imag": c.imag},
+            )
+        out.append(c)
+    return tuple(out)
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,31 +74,12 @@ class SampleBlock:
                 "sample_rate_hz must be a finite positive number",
                 details={"sample_rate_hz": rate},
             )
-        for i, s in enumerate(self.samples):
-            if not isinstance(s, complex):
-                if isinstance(s, (int, float)):
-                    object.__setattr__(
-                        self,
-                        "samples",
-                        tuple(
-                            complex(x) if not isinstance(x, complex) else x
-                            for x in self.samples
-                        ),
-                    )
-                    break
-                raise BabelRadioError(
-                    ErrorCode.INVALID_SAMPLE,
-                    f"sample {i} is not numeric",
-                    details={"index": i, "type": type(s).__name__},
-                )
-            if not (math.isfinite(s.real) and math.isfinite(s.imag)):
-                raise BabelRadioError(
-                    ErrorCode.INVALID_SAMPLE,
-                    f"sample {i} contains NaN or infinity",
-                    details={"index": i, "real": s.real, "imag": s.imag},
-                )
-        # Defensive copy so callers cannot mutate metadata via a shared dict.
-        object.__setattr__(self, "metadata", dict(self.metadata))
+        # Normalize every element, validate NaN/inf, and replace any mutable
+        # sequence (e.g. list) with a fresh immutable tuple.
+        normalized = _normalize_and_validate_samples(self.samples)
+        object.__setattr__(self, "samples", normalized)
+        # Deep copy so neither the input dict nor nested structures remain shared.
+        object.__setattr__(self, "metadata", copy.deepcopy(dict(self.metadata)))
 
     @property
     def num_samples(self) -> int:
@@ -85,9 +95,8 @@ class SampleBlock:
         channel_id: str = "0",
         metadata: dict[str, Any] | None = None,
     ) -> SampleBlock:
-        converted = tuple(complex(s) for s in samples)
         return cls(
-            samples=converted,
+            samples=_normalize_and_validate_samples(samples),
             sample_rate_hz=sample_rate_hz,
             timestamp_ns=timestamp_ns,
             channel_id=channel_id,
@@ -143,7 +152,7 @@ class SampleBlock:
             sample_rate_hz=self.sample_rate_hz,
             timestamp_ns=self.timestamp_ns,
             channel_id=self.channel_id,
-            metadata=dict(self.metadata),
+            metadata=copy.deepcopy(self.metadata),
         )
 
 
@@ -167,4 +176,4 @@ class SampleBuffer:
                 "sample_rate_hz must be a finite positive number",
                 details={"sample_rate_hz": rate},
             )
-        object.__setattr__(self, "metadata", dict(self.metadata))
+        object.__setattr__(self, "metadata", copy.deepcopy(dict(self.metadata)))
