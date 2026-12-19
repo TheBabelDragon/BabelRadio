@@ -65,3 +65,45 @@ def test_binary_rejects_length_mismatch() -> None:
 def test_adapter_names() -> None:
     assert PassthroughAdapter().name == "passthrough"
     assert BinaryMessageAdapter().name == "binary_message"
+
+
+def test_binary_type_non_integer() -> None:
+    ad = BinaryMessageAdapter()
+    with pytest.raises(BabelRadioError) as ei:
+        ad.encode({"type": "nope", "body": b"x"})
+    assert ei.value.code == ErrorCode.PROTOCOL_INVALID
+
+
+def test_binary_type_negative() -> None:
+    ad = BinaryMessageAdapter()
+    with pytest.raises(BabelRadioError) as ei:
+        ad.encode({"type": -1, "body": b"x"})
+    assert ei.value.code == ErrorCode.PROTOCOL_INVALID
+
+
+def test_binary_type_out_of_range() -> None:
+    ad = BinaryMessageAdapter()
+    with pytest.raises(BabelRadioError) as ei:
+        ad.encode({"type": 0x10000, "body": b"x"})
+    assert ei.value.code == ErrorCode.PROTOCOL_INVALID
+
+
+def test_passthrough_negative_sequence() -> None:
+    ad = PassthroughAdapter()
+    with pytest.raises(BabelRadioError) as ei:
+        ad.encode(b"x", sequence=-1)
+    assert ei.value.code == ErrorCode.PROTOCOL_INVALID
+
+
+def test_passthrough_non_int_timestamp() -> None:
+    ad = PassthroughAdapter()
+    with pytest.raises(BabelRadioError) as ei:
+        ad.encode(b"x", timestamp_ns="bad")  # type: ignore[arg-type]
+    assert ei.value.code == ErrorCode.PROTOCOL_INVALID
+
+
+def test_binary_bool_type_rejected() -> None:
+    ad = BinaryMessageAdapter()
+    with pytest.raises(BabelRadioError) as ei:
+        ad.encode({"type": True, "body": b"x"})
+    assert ei.value.code == ErrorCode.PROTOCOL_INVALID
