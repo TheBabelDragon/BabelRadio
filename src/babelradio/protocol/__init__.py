@@ -5,15 +5,16 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import Any
 
-from babelradio.core.frame import Frame
+from babelradio.core.errors import BabelRadioError, ErrorCode
+from babelradio.core.frame import Frame, FrameHeader
+from babelradio.core.types import TimestampNs
 
 
 class ProtocolAdapter(ABC):
     """Pluggable protocol adapter.
 
-    Adapters translate between application messages and BabelRadio frames.
-    Concrete adapters (e.g. future LoRa, research framing, optical) implement
-    this interface without coupling the core to any specific protocol.
+    Adapters translate between application messages and BabelRadio frames
+    without coupling the core to PHY or hardware backends.
     """
 
     @property
@@ -22,12 +23,24 @@ class ProtocolAdapter(ABC):
         ...
 
     @abstractmethod
-    def encode(self, message: Any) -> Frame:
+    def encode(self, message: Any, *, sequence: int = 0, timestamp_ns: int = 0) -> Frame:
         """Encode an application message into a Frame."""
 
     @abstractmethod
     def decode(self, frame: Frame) -> Any:
         """Decode a Frame into an application message."""
+
+    def validate_frame(self, frame: Frame) -> None:
+        """Shared structural checks used by concrete adapters."""
+        if len(frame.payload) != frame.header.length:
+            raise BabelRadioError(
+                ErrorCode.PROTOCOL_INVALID,
+                "payload length does not match header",
+                details={
+                    "payload_len": len(frame.payload),
+                    "header_length": frame.header.length,
+                },
+            )
 
 
 class PassthroughAdapter(ProtocolAdapter):
@@ -37,22 +50,111 @@ class PassthroughAdapter(ProtocolAdapter):
     def name(self) -> str:
         return "passthrough"
 
-    def encode(self, message: Any) -> Frame:
-        from babelradio.core.frame import FrameHeader
-        from babelradio.core.types import TimestampNs
-
+    def encode(self, message: Any, *, sequence: int = 0, timestamp_ns: int = 0) -> Frame:
         if not isinstance(message, (bytes, bytearray)):
-            raise TypeError("PassthroughAdapter expects bytes")
+            raise BabelRadioError(
+                ErrorCode.PROTOCOL_INVALID,
+                "PassthroughAdapter expects bytes",
+                details={"type": type(message).__name__},
+            )
         payload = bytes(message)
         header = FrameHeader(
-            sequence=0,
-            timestamp_ns=TimestampNs(0),
+            sequence=sequence,
+            timestamp_ns=TimestampNs(timestamp_ns),
             length=len(payload),
         )
-        return Frame(header=header, payload=payload)
+        frame = Frame(header=header, payload=payload)
+        self.validate_frame(frame)
+        return frame
 
     def decode(self, frame: Frame) -> bytes:
+        self.validate_frame(frame)
         return frame.payload
 
 
-__all__ = ["ProtocolAdapter", "PassthroughAdapter"]
+class BinaryMessageAdapter(ProtocolAdapter):
+    """Structured binary messages: type (u16) + length (u32) + body.
+
+    Deterministic encode/decode. Preserves sequence and timestamps supplied
+    by the caller (link layer owns those fields).
+    """
+
+    @property
+    def name(self) -> str:
+        return "binary_message"
+
+    def encode(self, message: Any, *, sequence: int = 0, timestamp_ns: int = 0) -> Frame:
+        if not isinstance(message, dict):
+            raise BabelRadioError(
+                ErrorCode.PROTOCOL_INVALID,
+                "BinaryMessageAdapter expects dict with 'type' and 'body'",
+                details={"type": type(message).__name__},
+            )
+        if "type" not in message or "body" not in message:
+            raise BabelRadioError(
+                ErrorCode.PROTOCOL_INVALID,
+                "message must contain 'type' and 'body'",
+                details={"keys": sorted(message.keys())},
+            )
+        msg_type = int(message["type"])
+        body = message["body"]
+        if not isinstance(body, (bytes, bytearray)):
+            raise BabelRadioError(
+                ErrorCode.PROTOCOL_INVALID,
+                "message body must be bytes",
+                details={"type": type(body).__name__},
+            )
+        body_b = bytes(body)
+        if msg_type < 0 or msg_type > 0xFFFF:
+            raise BabelRadioError(
+                ErrorCode.PROTOCOL_INVALID,
+                "type must fit in u16",
+                details={"type": msg_type},
+            )
+        if len(body_b) > 0xFFFFFFFF:
+            raise BabelRadioError(
+                ErrorCode.PROTOCOL_INVALID,
+                "body too large",
+                details={"length": len(body_b)},
+            )
+        payload = msg_type.to_bytes(2, "big") + len(body_b).to_bytes(4, "big") + body_b
+        header = FrameHeader(
+            sequence=sequence,
+            timestamp_ns=TimestampNs(timestamp_ns),
+            length=len(payload),
+        )
+        frame = Frame(header=header, payload=payload)
+        self.validate_frame(frame)
+        return frame
+
+    def decode(self, frame: Frame) -> dict[str, Any]:
+        self.validate_frame(frame)
+        payload = frame.payload
+        if len(payload) < 6:
+            raise BabelRadioError(
+                ErrorCode.PROTOCOL_INVALID,
+                "binary message too short",
+                details={"length": len(payload)},
+            )
+        msg_type = int.from_bytes(payload[0:2], "big")
+        length = int.from_bytes(payload[2:6], "big")
+        body = payload[6:]
+        if len(body) != length:
+            raise BabelRadioError(
+                ErrorCode.PROTOCOL_INVALID,
+                "declared body length does not match payload",
+                details={"declared": length, "actual": len(body)},
+            )
+        return {
+            "type": msg_type,
+            "body": body,
+            "sequence": frame.sequence,
+            "timestamp_ns": int(frame.timestamp_ns),
+        }
+
+
+__all__ = [
+    "ProtocolAdapter",
+    "PassthroughAdapter",
+    "BinaryMessageAdapter",
+]
