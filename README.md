@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/TheBabelDragon/BabelRadio/actions/workflows/ci.yml/badge.svg)](https://github.com/TheBabelDragon/BabelRadio/actions/workflows/ci.yml)
 
-Version **0.2.0** — baseband PHY + deterministic IQ loopback.
+Version **0.2.0** — baseband PHY, wire-frame transport, CRC-32C integrity.
 
 ## What this is
 
@@ -12,7 +12,8 @@ Version **0.2.0** — baseband PHY + deterministic IQ loopback.
 - Explicit backend lifecycle and capability discovery
 - **Digital baseband PHY** — BPSK and Gray-coded QPSK over complex IQ
 - **Deterministic software channel** — gain and seeded AWGN
-- End-to-end pipeline: payload → frame → modulate → channel → demodulate → verify
+- Versioned **wire frame** (sequence, timestamp, payload, CRC-32C) through the IQ path
+- End-to-end pipeline: payload → frame → wire → modulate → channel → demodulate → CRC verify
 - Typed errors; no silent decode failures
 
 No physical radio is required for v0.2.
@@ -21,9 +22,9 @@ No physical radio is required for v0.2.
 
 | Module | Responsibility |
 |--------|----------------|
-| `babelradio.core` | Frames, lifecycle, capabilities, SimulatedBackend |
+| `babelradio.core` | Frames, wire serialize/deserialize, lifecycle, SimulatedBackend |
 | `babelradio.phy` | SampleBlock, BPSK/QPSK, SoftwareChannel |
-| `babelradio.pipeline` | End-to-end baseband encode → channel → decode |
+| `babelradio.pipeline` | End-to-end wire-frame encode → channel → CRC-verified decode |
 | `babelradio.link` | Framing, sequence & timestamp tracking |
 | `babelradio.protocol` | Pluggable protocol adapters |
 | `babelradio.identity` | Identity & authentication contracts |
@@ -57,6 +58,8 @@ pipe = BasebandPipeline(
 result = pipe.run(b"hello baseband")
 assert result.verified
 assert result.recovered_frame.payload == b"hello baseband"
+# sequence/timestamp recovered from the wire, not a TX side channel
+assert result.recovered_frame.sequence == result.original_frame.sequence
 ```
 
 ## License
