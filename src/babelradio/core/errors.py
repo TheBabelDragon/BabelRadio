@@ -32,6 +32,15 @@ class ErrorCode(str, Enum):
     REPLAY_MISMATCH = "replay_mismatch"
     TRACE_EMPTY = "trace_empty"
 
+    # PHY / baseband
+    INVALID_SAMPLE = "invalid_sample"
+    INVALID_SAMPLE_RATE = "invalid_sample_rate"
+    INCOMPLETE_SYMBOL = "incomplete_symbol"
+    DEMOD_FAILED = "demod_failed"
+    BIT_ALIGNMENT = "bit_alignment"
+    CHANNEL_CONFIG = "channel_config"
+    PIPELINE_CORRUPT = "pipeline_corrupt"
+
     # General
     CONFIG_INVALID = "config_invalid"
     INTERNAL = "internal"
