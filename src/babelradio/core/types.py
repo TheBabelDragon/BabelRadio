@@ -49,6 +49,8 @@ class Capability(str, Enum):
     HARDWARE = "hardware"
     TIMESTAMP_MONOTONIC = "timestamp_monotonic"
     SEQUENCE_TRACKING = "sequence_tracking"
+    STREAM_RECEIVE = "stream_receive"
+    STREAM_TRANSMIT = "stream_transmit"
 
 
 @dataclass(frozen=True, slots=True)

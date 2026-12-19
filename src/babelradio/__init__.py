@@ -5,7 +5,7 @@ from babelradio.core.frame import Frame, FrameHeader
 from babelradio.core.lifecycle import BackendState, Lifecycle
 from babelradio.core.types import Capability, TimestampNs
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "BabelRadioError",
