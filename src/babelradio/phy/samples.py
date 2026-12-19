@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-import copy
 import math
 import struct
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
 from babelradio.core.errors import BabelRadioError, ErrorCode
-from babelradio.core.types import TimestampNs
+from babelradio.core.types import TimestampNs, freeze_metadata
 
 
 class SampleFormat(str, Enum):
@@ -58,13 +57,15 @@ class SampleBlock:
 
     Samples are stored as a tuple of complex numbers (I + jQ).
     sample_rate_hz, timestamp_ns, and channel_id are explicit metadata.
+    ``metadata`` is recursively frozen (MappingProxyType / tuples) so callers
+    cannot mutate nested structures through the returned reference.
     """
 
     samples: tuple[complex, ...]
     sample_rate_hz: float
     timestamp_ns: TimestampNs = TimestampNs(0)
     channel_id: str = "0"
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         rate = self.sample_rate_hz
@@ -78,8 +79,8 @@ class SampleBlock:
         # sequence (e.g. list) with a fresh immutable tuple.
         normalized = _normalize_and_validate_samples(self.samples)
         object.__setattr__(self, "samples", normalized)
-        # Deep copy so neither the input dict nor nested structures remain shared.
-        object.__setattr__(self, "metadata", copy.deepcopy(dict(self.metadata)))
+        # Recursive freeze: input isolation + returned-reference immutability.
+        object.__setattr__(self, "metadata", freeze_metadata(dict(self.metadata)))
 
     @property
     def num_samples(self) -> int:
@@ -93,7 +94,7 @@ class SampleBlock:
         *,
         timestamp_ns: TimestampNs = TimestampNs(0),
         channel_id: str = "0",
-        metadata: dict[str, Any] | None = None,
+        metadata: Mapping[str, Any] | None = None,
     ) -> SampleBlock:
         return cls(
             samples=_normalize_and_validate_samples(samples),
@@ -118,7 +119,7 @@ class SampleBlock:
         *,
         timestamp_ns: TimestampNs = TimestampNs(0),
         channel_id: str = "0",
-        metadata: dict[str, Any] | None = None,
+        metadata: Mapping[str, Any] | None = None,
     ) -> SampleBlock:
         if len(data) % 16 != 0:
             raise BabelRadioError(
@@ -152,7 +153,7 @@ class SampleBlock:
             sample_rate_hz=self.sample_rate_hz,
             timestamp_ns=self.timestamp_ns,
             channel_id=self.channel_id,
-            metadata=copy.deepcopy(self.metadata),
+            metadata=dict(self.metadata),
         )
 
 
@@ -164,7 +165,7 @@ class SampleBuffer:
     format: SampleFormat
     sample_rate_hz: float
     num_samples: int
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.num_samples < 0:
@@ -176,4 +177,4 @@ class SampleBuffer:
                 "sample_rate_hz must be a finite positive number",
                 details={"sample_rate_hz": rate},
             )
-        object.__setattr__(self, "metadata", copy.deepcopy(dict(self.metadata)))
+        object.__setattr__(self, "metadata", freeze_metadata(dict(self.metadata)))
