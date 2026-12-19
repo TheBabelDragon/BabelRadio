@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 from dataclasses import dataclass, field
 from typing import Any
@@ -50,8 +51,8 @@ class Frame:
             raise ValueError(
                 f"payload length {len(self.payload)} != header.length {self.header.length}"
             )
-        # Defensive copy so callers cannot mutate frame metadata via a shared dict.
-        object.__setattr__(self, "metadata", dict(self.metadata))
+        # Deep copy so callers cannot mutate frame metadata via shared nested dicts.
+        object.__setattr__(self, "metadata", copy.deepcopy(dict(self.metadata)))
 
     @property
     def sequence(self) -> int:
