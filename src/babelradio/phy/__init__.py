@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from enum import Enum
-from typing import Sequence
+from typing import Any
 
 
 class SampleFormat(str, Enum):
@@ -29,11 +30,9 @@ class SampleBuffer:
     format: SampleFormat
     sample_rate_hz: float
     num_samples: int
-    metadata: dict = None  # type: ignore[assignment]
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        if self.metadata is None:
-            object.__setattr__(self, "metadata", {})
         if self.num_samples < 0:
             raise ValueError("num_samples must be non-negative")
         if self.sample_rate_hz <= 0:
