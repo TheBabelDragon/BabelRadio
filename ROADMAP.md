@@ -1,41 +1,27 @@
 # BabelRadio Roadmap
 
-## v0.1 — Foundation (current)
+## v0.1 — Foundation (complete)
 
-- Deterministic, hardware-independent frame pipeline
-- Canonical `Frame` / `FrameHeader` with sequence, monotonic timestamp, content hash
-- Explicit backend lifecycle and capability discovery
-- `SimulatedBackend` with loopback TX/RX
-- Record / replay with identical canonical output
-- Typed errors and structured diagnostics
-- Module boundaries for core, phy, link, protocol, identity, net, trace
-- Automated tests and GitHub Actions CI
-- Example: transmit/receive simulation without physical RF
+- Deterministic frame pipeline, SimulatedBackend, record/replay, CI
 
-## v0.2 — Link reliability & protocol adapters
+## v0.2 — Baseband PHY & deterministic loopback (current)
 
-- Optional ARQ / acknowledgment hooks in link layer
-- First concrete `ProtocolAdapter` (simple length-prefixed or research framing)
-- Frame fragmentation / reassembly interfaces
-- Expanded trace metadata (provenance tags, session IDs)
+- SampleBlock, BPSK/QPSK, SoftwareChannel, BasebandPipeline
+- Comprehensive tests and baseband_loopback example
+- Package version 0.2.0
 
-## v0.3 — First hardware backend path
+## v0.3 — Link reliability & protocol adapters
 
-- Abstract sample streaming interface in PHY
-- One reference hardware or SDR adapter (still behind `RadioBackend`)
-- Keep deadline-critical paths inside the backend
-- Authorization and capability checks unchanged
+- ARQ hooks, concrete ProtocolAdapter, fragmentation
+
+## v0.4 — First hardware backend path
+
+- Sample streaming into a reference SDR/hardware adapter behind RadioBackend
 
 ## Later
 
-- LoRa / sub-GHz adapter
-- Optical / free-space optical research path
-- Network-layer routing experiments over BabelRadio frames
-- Integration with TheBabelDragon field / identity substrates
-- Performance-oriented Rust core for hot paths (optional, ABI-compatible)
+- LoRa, optical, field/identity integration, optional Rust hot path
 
 ## Non-goals
 
-- Full LTE / 5G protocol stack
-- Claiming hardware support without a tested backend
-- Coupling the core to any single chipset or OS radio API
+- Full LTE/5G stack; claiming hardware support without a tested backend
