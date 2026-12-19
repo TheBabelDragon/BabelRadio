@@ -1,7 +1,7 @@
 # BabelRadio Architecture
 
 **Version:** 0.2.0  
-**Status:** Baseband PHY + deterministic loopback
+**Status:** Baseband PHY + wire-frame transport + deterministic loopback
 
 ## Purpose
 
@@ -16,21 +16,38 @@ This is **not** an LTE implementation and is not coupled to any chipset.
 3. **Determinism first.** Simulated paths, record/replay, PHY modulation, and the software channel are reproducible.
 4. **Explicit lifecycle.** Invalid transitions raise typed errors.
 5. **Provenance.** Frames carry sequence, monotonic timestamp, and content hash.
-6. **No placeholder hardware.** v0.2 adds digital baseband PHY and a deterministic software channel, not SDR drivers.
+6. **On-wire integrity.** CRC-32C (Castagnoli) covers the versioned wire frame; the receiver rebuilds frames only from demodulated bytes.
 7. **No silent decode failures.** Corrupted payloads raise typed errors or report verified=False.
+8. **Numeric hygiene.** NaN/inf rates, IQ samples, gain, and noise parameters are rejected.
 
 ## Module boundaries
 
 | Module | Role |
 |--------|------|
-| `babelradio.core` | Frames, lifecycle, capabilities, errors, backends |
+| `babelradio.core` | Frames, wire serialize/deserialize, lifecycle, errors, backends |
 | `babelradio.phy` | SampleBlock, BPSK/QPSK, bit conversion, SoftwareChannel |
-| `babelradio.pipeline` | End-to-end payload → frame → modulate → channel → recover |
+| `babelradio.pipeline` | End-to-end payload → wire → modulate → channel → CRC recover |
 | `babelradio.link` | Framing, SequenceTracker, TimestampTracker, Framer |
 | `babelradio.protocol` | ProtocolAdapter |
 | `babelradio.identity` | Identity, Authenticator |
 | `babelradio.net` | Packet abstractions |
 | `babelradio.trace` | TraceRecorder / TraceReplayer |
+
+## Wire frame format (v1)
+
+Big-endian layout:
+
+| Field | Size | Notes |
+|-------|------|-------|
+| version | u8 | `1` |
+| sequence | u64 | |
+| timestamp_ns | u64 | monotonic |
+| payload_length | u32 | |
+| flags | u32 | |
+| payload | N bytes | |
+| crc32c | u32 | CRC-32C over all preceding bytes |
+
+The receiver reconstructs a `Frame` **only** from demodulated bytes via `deserialize_frame`. The original TX `Frame` object is never used as a side channel.
 
 ## v0.2 baseband path
 
@@ -38,7 +55,10 @@ This is **not** an LTE implementation and is not coupled to any chipset.
 Payload bytes
         │
         ▼
-   Frame (sequence, timestamp, content hash)
+   Frame (sequence, timestamp, flags, payload)
+        │
+        ▼
+   Wire serialize + CRC-32C
         │
         ▼
    PHY encode (BPSK or QPSK Gray constellation)
@@ -50,10 +70,10 @@ Payload bytes
    SoftwareChannel (gain + optional seeded AWGN)
         │
         ▼
-   PHY decode → recovered bytes
+   PHY decode → recovered wire bytes
         │
         ▼
-   Frame recovery + verification
+   Wire deserialize + CRC verify → Frame
 ```
 
 ## QPSK constellation (Gray coded)
@@ -71,7 +91,8 @@ BPSK: 0 → +1+0j, 1 → −1+0j.
 
 - [x] BPSK and QPSK round-trips
 - [x] Deterministic software channel
-- [x] End-to-end pipeline with sequence/timestamp preservation
-- [x] Explicit errors on corruption / incomplete symbols
-- [x] Identical results for repeated runs with the same seed
+- [x] Full wire frame through IQ path; RX rebuilds from bytes only
+- [x] CRC-32C mismatch / truncation / bad version rejected
+- [x] NaN/inf numeric rejection
+- [x] Sequence/timestamp preserved on the wire
 - [x] Example baseband_loopback.py
