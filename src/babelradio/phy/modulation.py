@@ -121,16 +121,20 @@ def _modulate(
     channel_id: str,
     samples_per_symbol: int,
 ) -> SampleBlock:
-    if samples_per_symbol < 1:
+    if not isinstance(samples_per_symbol, int) or samples_per_symbol < 1:
         raise BabelRadioError(
             ErrorCode.CONFIG_INVALID,
-            "samples_per_symbol must be >= 1",
+            "samples_per_symbol must be a positive integer",
             details={"samples_per_symbol": samples_per_symbol},
         )
-    if sample_rate_hz <= 0:
+    if (
+        not isinstance(sample_rate_hz, (int, float))
+        or not math.isfinite(sample_rate_hz)
+        or sample_rate_hz <= 0
+    ):
         raise BabelRadioError(
             ErrorCode.INVALID_SAMPLE_RATE,
-            "sample_rate_hz must be positive",
+            "sample_rate_hz must be a finite positive number",
             details={"sample_rate_hz": sample_rate_hz},
         )
     symbols = bits_to_symbols(bits, bits_per_symbol)
@@ -162,10 +166,10 @@ def _demodulate(
     samples_per_symbol: int,
     expected_bits: int | None,
 ) -> list[int]:
-    if samples_per_symbol < 1:
+    if not isinstance(samples_per_symbol, int) or samples_per_symbol < 1:
         raise BabelRadioError(
             ErrorCode.CONFIG_INVALID,
-            "samples_per_symbol must be >= 1",
+            "samples_per_symbol must be a positive integer",
             details={"samples_per_symbol": samples_per_symbol},
         )
     n = block.num_samples
@@ -191,14 +195,13 @@ def _demodulate(
         avg = sum(chunk, complex(0.0)) / samples_per_symbol
         symbols.append(_nearest_symbol(avg, constellation))
     bits = symbols_to_bits(symbols, bits_per_symbol)
-    if expected_bits is not None:
-        if len(bits) < expected_bits:
-            raise BabelRadioError(
-                ErrorCode.DEMOD_FAILED,
-                f"recovered {len(bits)} bits, expected {expected_bits}",
-                details={"recovered": len(bits), "expected": expected_bits},
-            )
-        bits = bits[:expected_bits]
+    if expected_bits is not None and len(bits) != expected_bits:
+        # Strict: reject both shortfall and excess (no silent truncation).
+        raise BabelRadioError(
+            ErrorCode.DEMOD_FAILED,
+            f"recovered {len(bits)} bits, expected {expected_bits}",
+            details={"recovered": len(bits), "expected": expected_bits},
+        )
     return bits
 
 
