@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable, Iterator
 from pathlib import Path
-from typing import Iterable, Iterator, TextIO
+from typing import TextIO
 
 from babelradio.core.errors import BabelRadioError, ErrorCode
 from babelradio.core.frame import Frame
@@ -125,7 +126,7 @@ class TraceReplayer:
                 f"frame count mismatch: recorded={len(self._frames)} replayed={len(other_list)}",
                 details={"recorded": len(self._frames), "replayed": len(other_list)},
             )
-        for i, (a, b) in enumerate(zip(self._frames, other_list)):
+        for i, (a, b) in enumerate(zip(self._frames, other_list, strict=True)):
             if a.content_hash() != b.content_hash():
                 raise BabelRadioError(
                     ErrorCode.REPLAY_MISMATCH,
