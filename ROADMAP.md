@@ -7,6 +7,8 @@
 ## v0.2 — Baseband PHY & deterministic loopback (current)
 
 - SampleBlock, BPSK/QPSK, SoftwareChannel, BasebandPipeline
+- Versioned wire frame + CRC-32C integrity through the IQ path
+- Numeric validation (NaN/inf rejection)
 - Comprehensive tests and baseband_loopback example
 - Package version 0.2.0
 
