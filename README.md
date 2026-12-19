@@ -4,33 +4,33 @@
 
 [![CI](https://github.com/TheBabelDragon/BabelRadio/actions/workflows/ci.yml/badge.svg)](https://github.com/TheBabelDragon/BabelRadio/actions/workflows/ci.yml)
 
-Version **0.1.0** — foundational architecture, not a premature full radio stack.
+Version **0.2.0** — baseband PHY + deterministic IQ loopback.
 
 ## What this is
 
-BabelRadio defines the contracts and pipeline so that radios (simulated, SDR, LoRa, optical, embedded) plug in behind a common interface:
-
-- Canonical frames with sequence numbers, monotonic timestamps, and content hashes
+- Canonical frames with sequence, monotonic timestamps, and content hashes
 - Explicit backend lifecycle and capability discovery
-- Deterministic simulated backend with record/replay
-- Typed errors and structured diagnostics
-- Clear module boundaries for PHY, link, protocol, identity, and network layers
+- **Digital baseband PHY** — BPSK and Gray-coded QPSK over complex IQ
+- **Deterministic software channel** — gain and seeded AWGN
+- End-to-end pipeline: payload → frame → modulate → channel → demodulate → verify
+- Typed errors; no silent decode failures
 
-No physical radio is required for v0.1. No transmission occurs without an explicitly configured and authorized backend.
+No physical radio is required for v0.2.
 
 ## Modules
 
 | Module | Responsibility |
 |--------|----------------|
-| `babelradio.core` | Interfaces, frames, lifecycle, capabilities, `SimulatedBackend` |
-| `babelradio.phy` | Sample/symbol abstractions |
+| `babelradio.core` | Frames, lifecycle, capabilities, SimulatedBackend |
+| `babelradio.phy` | SampleBlock, BPSK/QPSK, SoftwareChannel |
+| `babelradio.pipeline` | End-to-end baseband encode → channel → decode |
 | `babelradio.link` | Framing, sequence & timestamp tracking |
 | `babelradio.protocol` | Pluggable protocol adapters |
 | `babelradio.identity` | Identity & authentication contracts |
-| `babelradio.net` | Packet / network interface abstractions |
+| `babelradio.net` | Packet / network abstractions |
 | `babelradio.trace` | Capture, replay, provenance |
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for boundaries and design rules.
+See [ARCHITECTURE.md](ARCHITECTURE.md) and [ROADMAP.md](ROADMAP.md).
 
 ## Quick start
 
@@ -41,41 +41,23 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 pytest -v
 python examples/simulate_tx_rx.py
+python examples/baseband_loopback.py
 ```
 
-### Minimal simulation
+### Baseband loopback
 
 ```python
-from babelradio.core.backend import SimulatedBackend
-from babelradio.trace import TraceRecorder, TraceReplayer
+from babelradio.pipeline import BasebandPipeline
+from babelradio.phy.channel import ChannelConfig
 
-backend = SimulatedBackend()
-backend.configure()
-backend.arm(authorize_transmit=True)
-backend.start()
-
-frame = backend.make_frame(b"hello")
-backend.transmit(frame)
-received = list(backend.receive_all())
-
-recorder = TraceRecorder()
-recorder.record_many(received)
-replayer = TraceReplayer.from_string(recorder.dumps())
-replayer.verify_identical(received)  # content hashes match
+pipe = BasebandPipeline(
+    modulation="qpsk",
+    channel=ChannelConfig(gain=1.0, noise_std=0.0, seed=0),
+)
+result = pipe.run(b"hello baseband")
+assert result.verified
+assert result.recovered_frame.payload == b"hello baseband"
 ```
-
-## Safety invariants
-
-- Hardware-specific code lives only behind `RadioBackend`.
-- Transmit requires `arm(authorize_transmit=True)` and a `TRANSMIT` capability.
-- Lifecycle transitions are enforced; invalid states raise `BabelRadioError`.
-- Record/replay is deterministic; mismatches raise `REPLAY_MISMATCH`.
-
-## Documentation
-
-- [ARCHITECTURE.md](ARCHITECTURE.md) — module boundaries, pipeline, acceptance criteria
-- [ROADMAP.md](ROADMAP.md) — v0.1 → later milestones
-- [CONTRIBUTING.md](CONTRIBUTING.md) — development and PR expectations
 
 ## License
 
