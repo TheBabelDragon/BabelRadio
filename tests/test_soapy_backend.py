@@ -238,30 +238,47 @@ def test_tx_only_device() -> None:
 
 
 def test_hardware_timestamp_when_flag_set() -> None:
+    """HAS_TIME flag preserves SoapySDR timeNs unchanged."""
     Device.provide_hw_time = True
     Device.hw_time_ns = 42_000_000_000
     be = _backend()
     be.configure()
     be.arm()
     be.start()
-    block = be.receive_samples(2)
-    assert block is not None
-    assert int(block.timestamp_ns) == 42_000_000_000
-    assert block.metadata["timestamp_source"] == "hardware"
-    assert block.metadata["timestamp_valid"] is True
+    b1 = be.receive_samples(2)
+    b2 = be.receive_samples(2)
+    assert b1 is not None and b2 is not None
+    assert int(b1.timestamp_ns) == 42_000_000_000
+    assert int(b2.timestamp_ns) == 42_000_000_000
+    assert b1.metadata["timestamp_source"] == "hardware"
+    assert b1.metadata["timestamp_valid"] is True
+    assert b2.metadata["timestamp_source"] == "hardware"
+    assert b2.metadata["timestamp_valid"] is True
     be.stop()
 
 
 def test_monotonic_fallback_timestamp() -> None:
+    """Fallback uses host monotonic time, not accumulated sample duration."""
+    import time
+
     Device.provide_hw_time = False
     be = _backend()
     be.configure()
     be.arm()
     be.start()
-    block = be.receive_samples(4)
-    assert block is not None
-    assert block.metadata["timestamp_source"] == "monotonic_fallback"
-    assert block.metadata["timestamp_valid"] is False
+    t0 = time.monotonic_ns()
+    b1 = be.receive_samples(4)
+    b2 = be.receive_samples(4)
+    t1 = time.monotonic_ns()
+    assert b1 is not None and b2 is not None
+    assert b1.metadata["timestamp_source"] == "monotonic_fallback"
+    assert b1.metadata["timestamp_valid"] is False
+    assert b2.metadata["timestamp_source"] == "monotonic_fallback"
+    assert b2.metadata["timestamp_valid"] is False
+    assert int(b2.timestamp_ns) >= int(b1.timestamp_ns)
+    assert t0 <= int(b1.timestamp_ns) <= t1
+    assert t0 <= int(b2.timestamp_ns) <= t1
+    assert int(b1.timestamp_ns) > 1_000_000
     be.stop()
 
 
