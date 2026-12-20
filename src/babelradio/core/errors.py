@@ -56,6 +56,15 @@ class ErrorCode(str, Enum):
     ARQ_MISMATCH = "arq_mismatch"
     PROTOCOL_INVALID = "protocol_invalid"
 
+    # Hardware / streaming (v0.4)
+    HARDWARE_ERROR = "hardware_error"
+    HARDWARE_UNAVAILABLE = "hardware_unavailable"
+    STREAM_TIMEOUT = "stream_timeout"
+    STREAM_OVERFLOW = "stream_overflow"
+    STREAM_UNDERFLOW = "stream_underflow"
+    STREAM_ERROR = "stream_error"
+    DRIVER_ERROR = "driver_error"
+
     # General
     CONFIG_INVALID = "config_invalid"
     INTERNAL = "internal"

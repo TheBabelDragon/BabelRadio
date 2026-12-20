@@ -10,6 +10,7 @@ from babelradio.core.errors import BabelRadioError, ErrorCode
 from babelradio.core.frame import Frame, FrameHeader
 from babelradio.core.lifecycle import BackendState, Lifecycle
 from babelradio.core.types import BackendInfo, Capability, TimestampNs
+from babelradio.phy.samples import SampleBlock
 
 
 class RadioBackend(ABC):
@@ -71,7 +72,6 @@ class RadioBackend(ABC):
             self.stop()
         self._transmit_authorized = False
         self._on_reset()
-        # Force path through allowed transitions
         while self.state != BackendState.UNINITIALIZED:
             if self.state in (BackendState.FAULTED, BackendState.STOPPED, BackendState.CONFIGURED):
                 self._lifecycle.transition(BackendState.UNINITIALIZED)
@@ -113,7 +113,49 @@ class RadioBackend(ABC):
                 break
             yield frame
 
-    # --- subclass hooks ---
+    def transmit_samples(self, block: SampleBlock) -> None:
+        """Transmit a complex IQ sample block.
+
+        Requires RUNNING, STREAM_TRANSMIT capability, and
+        arm(authorize_transmit=True) — same gate as frame transmit.
+        """
+        self._lifecycle.require(BackendState.RUNNING)
+        if not self._transmit_authorized:
+            raise BabelRadioError(
+                ErrorCode.TRANSMIT_NOT_AUTHORIZED,
+                "sample transmit not authorized; call arm(authorize_transmit=True)",
+            )
+        if Capability.STREAM_TRANSMIT not in self.info().capabilities:
+            raise BabelRadioError(
+                ErrorCode.CAPABILITY_MISSING,
+                "backend lacks STREAM_TRANSMIT capability",
+            )
+        self._do_transmit_samples(block)
+
+    def receive_samples(
+        self,
+        num_samples: int,
+        *,
+        timeout_s: float | None = None,
+    ) -> SampleBlock | None:
+        """Receive up to ``num_samples`` complex IQ samples.
+
+        Returns None on timeout/no data when the backend supports non-blocking
+        reads. Requires RUNNING and STREAM_RECEIVE capability.
+        """
+        self._lifecycle.require(BackendState.RUNNING)
+        if Capability.STREAM_RECEIVE not in self.info().capabilities:
+            raise BabelRadioError(
+                ErrorCode.CAPABILITY_MISSING,
+                "backend lacks STREAM_RECEIVE capability",
+            )
+        if not isinstance(num_samples, int) or isinstance(num_samples, bool) or num_samples < 1:
+            raise BabelRadioError(
+                ErrorCode.CONFIG_INVALID,
+                "num_samples must be a positive integer",
+                details={"num_samples": num_samples},
+            )
+        return self._do_receive_samples(num_samples, timeout_s=timeout_s)
 
     def _apply_config(self, **kwargs: object) -> None:
         pass
@@ -135,6 +177,23 @@ class RadioBackend(ABC):
     def _do_receive(self) -> Frame | None:
         ...
 
+    def _do_transmit_samples(self, block: SampleBlock) -> None:
+        raise BabelRadioError(
+            ErrorCode.NOT_IMPLEMENTED,
+            "sample transmit not implemented by this backend",
+        )
+
+    def _do_receive_samples(
+        self,
+        num_samples: int,
+        *,
+        timeout_s: float | None = None,
+    ) -> SampleBlock | None:
+        raise BabelRadioError(
+            ErrorCode.NOT_IMPLEMENTED,
+            "sample receive not implemented by this backend",
+        )
+
 
 class SimulatedBackend(RadioBackend):
     """Deterministic, hardware-independent simulated radio.
@@ -147,9 +206,12 @@ class SimulatedBackend(RadioBackend):
         super().__init__()
         self._tx_queue: list[Frame] = []
         self._rx_queue: list[Frame] = []
+        self._tx_sample_queue: list[SampleBlock] = []
+        self._rx_sample_queue: list[SampleBlock] = []
+        self._sample_rate_hz: float = 1_000_000.0
         self._clock_ns = start_timestamp_ns
         self._next_sequence = start_sequence
-        self._tick_ns = 1000  # 1 µs per simulated tick by default
+        self._tick_ns = 1000
 
     def info(self) -> BackendInfo:
         return BackendInfo(
@@ -165,6 +227,8 @@ class SimulatedBackend(RadioBackend):
                     Capability.REPLAY,
                     Capability.TIMESTAMP_MONOTONIC,
                     Capability.SEQUENCE_TRACKING,
+                    Capability.STREAM_RECEIVE,
+                    Capability.STREAM_TRANSMIT,
                 }
             ),
             description="Deterministic in-memory simulated radio backend",
@@ -180,10 +244,21 @@ class SimulatedBackend(RadioBackend):
                     details={"tick_ns": tick},
                 )
             self._tick_ns = tick
+        if "sample_rate_hz" in kwargs:
+            rate = kwargs["sample_rate_hz"]
+            if not isinstance(rate, (int, float)) or isinstance(rate, bool) or rate <= 0:
+                raise BabelRadioError(
+                    ErrorCode.CONFIG_INVALID,
+                    "sample_rate_hz must be a positive number",
+                    details={"sample_rate_hz": rate},
+                )
+            self._sample_rate_hz = float(rate)
 
     def _on_reset(self) -> None:
         self._tx_queue.clear()
         self._rx_queue.clear()
+        self._tx_sample_queue.clear()
+        self._rx_sample_queue.clear()
 
     def _advance_clock(self) -> TimestampNs:
         self._clock_ns += self._tick_ns
@@ -195,9 +270,7 @@ class SimulatedBackend(RadioBackend):
         return seq
 
     def _do_transmit(self, frame: Frame) -> None:
-        # Accept the caller-supplied frame as authoritative.
         self._tx_queue.append(frame)
-        # Loopback into RX so a single process can exercise full duplex simulation.
         self._rx_queue.append(frame)
 
     def _do_receive(self) -> Frame | None:
@@ -224,3 +297,41 @@ class SimulatedBackend(RadioBackend):
         ts = self._advance_clock()
         header = FrameHeader(sequence=seq, timestamp_ns=ts, length=len(payload))
         return Frame(header=header, payload=payload, metadata=metadata or {})
+
+    def _do_transmit_samples(self, block: SampleBlock) -> None:
+        self._tx_sample_queue.append(block)
+        self._rx_sample_queue.append(block)
+
+    def _do_receive_samples(
+        self,
+        num_samples: int,
+        *,
+        timeout_s: float | None = None,
+    ) -> SampleBlock | None:
+        if not self._rx_sample_queue:
+            return None
+        block = self._rx_sample_queue.pop(0)
+        if block.num_samples > num_samples:
+            head = SampleBlock(
+                samples=block.samples[:num_samples],
+                sample_rate_hz=block.sample_rate_hz,
+                timestamp_ns=block.timestamp_ns,
+                channel_id=block.channel_id,
+                metadata=dict(block.metadata),
+            )
+            tail = SampleBlock(
+                samples=block.samples[num_samples:],
+                sample_rate_hz=block.sample_rate_hz,
+                timestamp_ns=block.timestamp_ns,
+                channel_id=block.channel_id,
+                metadata=dict(block.metadata),
+            )
+            self._rx_sample_queue.insert(0, tail)
+            return head
+        return block
+
+    def inject_samples(self, block: SampleBlock) -> SampleBlock:
+        """Inject an IQ block into the RX sample path (tests / replay)."""
+        self._lifecycle.require(BackendState.RUNNING)
+        self._rx_sample_queue.append(block)
+        return block
