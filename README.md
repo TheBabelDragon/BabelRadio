@@ -1,6 +1,6 @@
 # BabelRadio
 
-Hardware-independent communications substrate for RF, optical, and software-defined radio systems.
+**Hardware-independent communications substrate for RF, optical, and software-defined radio systems.**
 
 [![CI](https://github.com/TheBabelDragon/BabelRadio/actions/workflows/ci.yml/badge.svg)](https://github.com/TheBabelDragon/BabelRadio/actions/workflows/ci.yml)
 
@@ -8,10 +8,11 @@ Version **0.4.0** — SoapySDR sample-streaming hardware backend path.
 
 ## What this is
 
-- Deterministic frame pipeline with sequence, timestamp, and content hash
-- SimulatedBackend with explicit lifecycle and transmit authorization
-- Trace record / replay for provenance
-- Baseband PHY: SampleBlock, BPSK/QPSK, seeded software channel
+- Canonical frames with sequence, monotonic timestamps, and content hashes
+- Explicit backend lifecycle and capability discovery
+- **Versioned wire frame** — sequence, timestamp, flags, payload + CRC-32C on the wire
+- **Digital baseband PHY** — BPSK and Gray-coded QPSK over complex IQ
+- **Deterministic software channel** — gain and seeded AWGN
 - End-to-end pipeline: payload → frame → **serialize** → modulate → channel → demodulate → **deserialize + CRC** → frame
 - Receiver reconstructs frames **exclusively** from recovered bytes (no TX side channel)
 - Numeric validation: NaN/inf sample rates, IQ samples, gain, and noise rejected
@@ -33,14 +34,19 @@ Core and simulator need no physical radio. SoapySDR is an optional hardware path
 | `babelradio.pipeline` | End-to-end wire-frame encode → channel → CRC-verified decode |
 | `babelradio.link` | Framing, fragmentation, stop-and-wait ARQ |
 | `babelradio.protocol` | ProtocolAdapter, Passthrough, BinaryMessage |
-| `babelradio.backends` | SoapySDR IQ streaming adapter (optional dependency) |
+| `babelradio.backends` | SoapySDR IQ streaming (optional; not a core dependency) |
 | `babelradio.identity` | Identity & authentication contracts |
 | `babelradio.net` | Packet / network abstractions |
 | `babelradio.trace` | Capture, replay, provenance |
 
-## Install
+See [ARCHITECTURE.md](ARCHITECTURE.md) and [ROADMAP.md](ROADMAP.md).
+
+## Quick start
 
 ```bash
+git clone https://github.com/TheBabelDragon/BabelRadio.git
+cd BabelRadio
+python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 pytest -v
 python examples/simulate_tx_rx.py
@@ -48,9 +54,6 @@ python examples/baseband_loopback.py
 python examples/reliable_link.py
 python examples/soapy_sdr_receive.py   # requires SoapySDR + device
 ```
-
-SoapySDR is **not** a core dependency. Install the SoapySDR Python binding and
-device modules separately when using hardware.
 
 ### Baseband loopback
 
@@ -68,3 +71,19 @@ assert result.recovered_frame.payload == b"hello baseband"
 # sequence/timestamp recovered from the wire, not a TX side channel
 assert result.recovered_frame.sequence == result.original_frame.sequence
 ```
+
+## SoapySDR hardware path
+
+SoapySDR is **not** bundled with BabelRadio. Install the SoapySDR Python binding
+and device modules separately.
+
+- Unit tests use a **fake SoapySDR driver** (`tests/fake_soapysdr.py`) and do **not**
+  exercise physical hardware.
+- Physical device validation is optional and must be run explicitly against real
+  hardware; this repository does not claim any specific device was tested.
+- Receive-only is the safe default; transmit requires `arm(authorize_transmit=True)`
+  and the example's `--tx` flag.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
