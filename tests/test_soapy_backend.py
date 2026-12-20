@@ -25,7 +25,6 @@ def _backend(**kwargs):
 
 
 def test_core_import_without_soapy() -> None:
-    """Importing babelradio must work with SoapySDR absent."""
     uninstall_fake_soapysdr()
     import importlib
     import sys
@@ -144,7 +143,7 @@ def test_authorized_tx_writes_cf32() -> None:
     be.configure()
     be.arm(authorize_transmit=True)
     be.start()
-    block = SampleBlock.from_sequence([1 + 2j, -1 + 0.5j], 1e6)
+    block = SampleBlock.from_sequence([1 + 2j, -1 + 0.5j], 1e6, channel_id="0")
     be.transmit_samples(block)
     assert len(Device.written) == 1
     assert len(Device.written[0]) == 16
@@ -158,7 +157,7 @@ def test_tx_underflow_raises() -> None:
     be.arm(authorize_transmit=True)
     be.start()
     with pytest.raises(BabelRadioError) as ei:
-        be.transmit_samples(SampleBlock.from_sequence([1j], 1e6))
+        be.transmit_samples(SampleBlock.from_sequence([1j], 1e6, channel_id="0"))
     assert ei.value.code == ErrorCode.STREAM_UNDERFLOW
     be.stop()
 
@@ -213,3 +212,149 @@ def test_frame_path_not_implemented() -> None:
         be.transmit(frame)
     assert ei.value.code == ErrorCode.NOT_IMPLEMENTED
     be.stop()
+
+
+def test_rx_channel_out_of_range() -> None:
+    Device.num_rx = 1
+    Device.num_tx = 0
+    be = _backend(rx_channel=5)
+    with pytest.raises(BabelRadioError) as ei:
+        be.configure()
+    assert ei.value.code == ErrorCode.CONFIG_INVALID
+
+
+def test_tx_only_device() -> None:
+    Device.num_rx = 0
+    Device.num_tx = 1
+    be = _backend()
+    be.configure()
+    assert Capability.STREAM_TRANSMIT in be.info().capabilities
+    assert Capability.STREAM_RECEIVE not in be.info().capabilities
+    be.arm(authorize_transmit=True)
+    be.start()
+    be.transmit_samples(SampleBlock.from_sequence([1j], 1e6, channel_id="0"))
+    assert len(Device.written) == 1
+    be.stop()
+
+
+def test_hardware_timestamp_when_flag_set() -> None:
+    Device.provide_hw_time = True
+    Device.hw_time_ns = 42_000_000_000
+    be = _backend()
+    be.configure()
+    be.arm()
+    be.start()
+    block = be.receive_samples(2)
+    assert block is not None
+    assert int(block.timestamp_ns) == 42_000_000_000
+    assert block.metadata["timestamp_source"] == "hardware"
+    assert block.metadata["timestamp_valid"] is True
+    be.stop()
+
+
+def test_monotonic_fallback_timestamp() -> None:
+    Device.provide_hw_time = False
+    be = _backend()
+    be.configure()
+    be.arm()
+    be.start()
+    block = be.receive_samples(4)
+    assert block is not None
+    assert block.metadata["timestamp_source"] == "monotonic_fallback"
+    assert block.metadata["timestamp_valid"] is False
+    be.stop()
+
+
+def test_tx_rejects_rate_mismatch() -> None:
+    be = _backend(sample_rate_hz=1e6)
+    be.configure()
+    be.arm(authorize_transmit=True)
+    be.start()
+    bad = SampleBlock.from_sequence([1j], 2e6, channel_id="0")
+    with pytest.raises(BabelRadioError) as ei:
+        be.transmit_samples(bad)
+    assert ei.value.code == ErrorCode.CONFIG_INVALID
+    assert Device.written == []
+    be.stop()
+
+
+def test_tx_rejects_channel_mismatch() -> None:
+    be = _backend(tx_channel=0)
+    be.configure()
+    be.arm(authorize_transmit=True)
+    be.start()
+    bad = SampleBlock.from_sequence([1j], 1e6, channel_id="1")
+    with pytest.raises(BabelRadioError) as ei:
+        be.transmit_samples(bad)
+    assert ei.value.code == ErrorCode.CONFIG_INVALID
+    assert Device.written == []
+    be.stop()
+
+
+def test_tx_rejects_nan_sample() -> None:
+    be = _backend()
+    be.configure()
+    be.arm(authorize_transmit=True)
+    be.start()
+    with pytest.raises(BabelRadioError) as ei:
+        SampleBlock.from_sequence([complex(float("nan"), 0.0)], 1e6)
+    assert ei.value.code == ErrorCode.INVALID_SAMPLE
+    be.stop()
+
+
+def test_short_write_raises() -> None:
+    Device.write_behavior = "short"
+    be = _backend()
+    be.configure()
+    be.arm(authorize_transmit=True)
+    be.start()
+    with pytest.raises(BabelRadioError) as ei:
+        be.transmit_samples(SampleBlock.from_sequence([1j, 2j], 1e6, channel_id="0"))
+    assert ei.value.code == ErrorCode.STREAM_ERROR
+    be.stop()
+
+
+def test_driver_exception_on_read() -> None:
+    Device.read_behavior = "error"
+    be = _backend()
+    be.configure()
+    be.arm()
+    be.start()
+    with pytest.raises(BabelRadioError) as ei:
+        be.receive_samples(4)
+    assert ei.value.code == ErrorCode.STREAM_ERROR
+    be.stop()
+
+
+def test_partial_setup_tx_failure_cleans_up() -> None:
+    Device.num_rx = 1
+    Device.num_tx = 1
+    Device.setup_tx_fail = True
+    be = _backend()
+    with pytest.raises(BabelRadioError) as ei:
+        be.configure()
+    assert ei.value.code == ErrorCode.STREAM_ERROR
+    assert be.state == BackendState.UNINITIALIZED
+    assert Capability.STREAM_RECEIVE not in be.info().capabilities
+    assert Capability.STREAM_TRANSMIT not in be.info().capabilities
+
+
+def test_activate_failure_cleans_up() -> None:
+    Device.activate_fail = True
+    be = _backend()
+    be.configure()
+    be.arm()
+    with pytest.raises(BabelRadioError) as ei:
+        be.start()
+    assert ei.value.code == ErrorCode.STREAM_ERROR
+    assert be._device is None
+    assert Capability.STREAM_RECEIVE not in be.info().capabilities
+
+
+def test_reset_clears_capabilities() -> None:
+    be = _backend()
+    be.configure()
+    assert Capability.STREAM_RECEIVE in be.info().capabilities
+    be.reset()
+    assert be.state == BackendState.UNINITIALIZED
+    assert be.info().capabilities == frozenset({Capability.HARDWARE})
