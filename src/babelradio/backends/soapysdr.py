@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import math
 import struct
+import time
 from typing import Any
 
 from babelradio.core.backend import RadioBackend
@@ -140,7 +141,6 @@ class SoapySDRBackend(RadioBackend):
         self._device_label: str = ""
         self._n_rx = 0
         self._n_tx = 0
-        self._fallback_clock_ns = 0
 
     def info(self) -> BackendInfo:
         return BackendInfo(
@@ -374,7 +374,6 @@ class SoapySDRBackend(RadioBackend):
         self._n_tx = 0
         self._device_driver = ""
         self._device_label = ""
-        self._fallback_clock_ns = 0
         self._caps = frozenset({Capability.HARDWARE})
 
     def _do_transmit(self, frame: Frame) -> None:
@@ -417,6 +416,14 @@ class SoapySDRBackend(RadioBackend):
     def _timestamp_from_stream_result(
         self, sr: Any, num_read: int
     ) -> tuple[TimestampNs, dict[str, Any]]:
+        """Extract hardware timestamp when valid; otherwise monotonic fallback.
+
+        Hardware timestamps are used only when SoapySDR reports HAS_TIME.
+        Fallback uses time.monotonic_ns() and is never labeled as hardware.
+        ``num_read`` is unused for timestamp synthesis (sample-duration is not
+        treated as wall/monotonic time).
+        """
+        del num_read  # not used for fallback clock — avoid duration synthesis
         flags = int(getattr(sr, "flags", 0) or 0)
         time_ns = getattr(sr, "timeNs", None)
         has_time = bool(flags & _SOAPY_HAS_TIME) and time_ns is not None
@@ -431,10 +438,10 @@ class SoapySDRBackend(RadioBackend):
             meta["timestamp_source"] = "hardware"
             meta["timestamp_valid"] = True
             return TimestampNs(int(time_ns or 0)), meta
-        self._fallback_clock_ns += int(num_read / self._config.sample_rate_hz * 1e9)
+        # Host monotonic clock — explicitly not hardware-sourced.
         meta["timestamp_source"] = "monotonic_fallback"
         meta["timestamp_valid"] = False
-        return TimestampNs(self._fallback_clock_ns), meta
+        return TimestampNs(time.monotonic_ns()), meta
 
     def _validate_tx_block(self, block: SampleBlock) -> None:
         if abs(block.sample_rate_hz - self._config.sample_rate_hz) > 1e-3:
