@@ -11,6 +11,7 @@ Receive-only is the safe default; TX requires arm(authorize_transmit=True).
 from __future__ import annotations
 
 import contextlib
+import math
 import struct
 from typing import Any
 
@@ -28,6 +29,7 @@ _SOAPY_OVERFLOW = -2
 _SOAPY_UNDERFLOW = -3
 _SOAPY_CORRUPTION = -4
 _SOAPY_STREAM_ERROR = -5
+_SOAPY_HAS_TIME = 1 << 2
 
 
 def _import_soapysdr() -> Any:
@@ -98,11 +100,17 @@ class SoapySDRConfig:
         self.rx_antenna = rx_antenna
         self.tx_antenna = tx_antenna
         self.stream_format = stream_format
-        if self.sample_rate_hz <= 0:
+        if self.sample_rate_hz <= 0 or not math.isfinite(self.sample_rate_hz):
             raise BabelRadioError(
                 ErrorCode.CONFIG_INVALID,
-                "sample_rate_hz must be positive",
+                "sample_rate_hz must be a finite positive number",
                 details={"sample_rate_hz": self.sample_rate_hz},
+            )
+        if self.rx_channel < 0 or self.tx_channel < 0:
+            raise BabelRadioError(
+                ErrorCode.CONFIG_INVALID,
+                "channel indices must be non-negative",
+                details={"rx_channel": self.rx_channel, "tx_channel": self.tx_channel},
             )
         if self.stream_format != _SOAPY_CF32:
             raise BabelRadioError(
@@ -116,8 +124,8 @@ class SoapySDRBackend(RadioBackend):
     """RadioBackend adapter over a SoapySDR Device for IQ sample streaming.
 
     Frame-level transmit/receive are not supported (SoapySDR is sample-oriented).
-    Capabilities are discovered from the opened device: STREAM_RECEIVE and/or
-    STREAM_TRANSMIT are advertised only when the hardware reports channels.
+    Capabilities are discovered from the opened device and only advertised when
+    the corresponding stream was successfully set up.
     """
 
     def __init__(self, config: SoapySDRConfig | None = None) -> None:
@@ -130,7 +138,9 @@ class SoapySDRBackend(RadioBackend):
         self._caps: frozenset[Capability] = frozenset({Capability.HARDWARE})
         self._device_driver: str = ""
         self._device_label: str = ""
-        self._clock_ns = 0
+        self._n_rx = 0
+        self._n_tx = 0
+        self._fallback_clock_ns = 0
 
     def info(self) -> BackendInfo:
         return BackendInfo(
@@ -213,33 +223,36 @@ class SoapySDRBackend(RadioBackend):
             self._device_driver = ""
             self._device_label = ""
 
-        caps: set[Capability] = {Capability.HARDWARE}
         try:
-            n_rx = int(self._device.getNumChannels(_SOAPY_RX))
+            self._n_rx = int(self._device.getNumChannels(_SOAPY_RX))
         except Exception:
-            n_rx = 0
+            self._n_rx = 0
         try:
-            n_tx = int(self._device.getNumChannels(_SOAPY_TX))
+            self._n_tx = int(self._device.getNumChannels(_SOAPY_TX))
         except Exception:
-            n_tx = 0
+            self._n_tx = 0
 
-        if n_rx > 0:
-            caps.add(Capability.STREAM_RECEIVE)
-            caps.add(Capability.RECEIVE)
-        if n_tx > 0:
-            caps.add(Capability.STREAM_TRANSMIT)
-            caps.add(Capability.TRANSMIT)
-        if n_rx > 0 and n_tx > 0:
-            caps.add(Capability.FULL_DUPLEX)
-        elif n_rx > 0 or n_tx > 0:
-            caps.add(Capability.HALF_DUPLEX)
-        self._caps = frozenset(caps)
+        if self._n_rx > 0 and self._config.rx_channel >= self._n_rx:
+            self._close_all()
+            raise BabelRadioError(
+                ErrorCode.CONFIG_INVALID,
+                "rx_channel out of range for device",
+                details={"rx_channel": self._config.rx_channel, "n_rx": self._n_rx},
+            )
+        if self._n_tx > 0 and self._config.tx_channel >= self._n_tx:
+            self._close_all()
+            raise BabelRadioError(
+                ErrorCode.CONFIG_INVALID,
+                "tx_channel out of range for device",
+                details={"tx_channel": self._config.tx_channel, "n_tx": self._n_tx},
+            )
 
-        self._configure_channel(_SOAPY_RX, self._config.rx_channel, is_tx=False)
-        if n_tx > 0:
+        if self._n_rx > 0:
+            self._configure_channel(_SOAPY_RX, self._config.rx_channel, is_tx=False)
+        if self._n_tx > 0:
             self._configure_channel(_SOAPY_TX, self._config.tx_channel, is_tx=True)
 
-        self._setup_streams(n_rx=n_rx, n_tx=n_tx)
+        self._setup_streams()
 
     def _configure_channel(self, direction: int, channel: int, *, is_tx: bool) -> None:
         assert self._device is not None
@@ -258,6 +271,7 @@ class SoapySDRBackend(RadioBackend):
         except BabelRadioError:
             raise
         except Exception as exc:
+            self._close_all()
             raise BabelRadioError(
                 ErrorCode.HARDWARE_ERROR,
                 f"failed to configure SoapySDR channel: {exc}",
@@ -265,34 +279,63 @@ class SoapySDRBackend(RadioBackend):
                 cause=exc if isinstance(exc, Exception) else None,
             ) from exc
 
-    def _setup_streams(self, *, n_rx: int, n_tx: int) -> None:
+    def _setup_streams(self) -> None:
         assert self._device is not None
         fmt = self._config.stream_format
-        try:
-            if n_rx > 0:
+        caps: set[Capability] = {Capability.HARDWARE}
+
+        if self._n_rx > 0:
+            try:
                 self._rx_stream = self._device.setupStream(
                     _SOAPY_RX, fmt, [self._config.rx_channel]
                 )
-            if n_tx > 0:
+            except Exception as exc:
+                self._close_all()
+                raise BabelRadioError(
+                    ErrorCode.STREAM_ERROR,
+                    f"failed to setup SoapySDR RX stream: {exc}",
+                    cause=exc if isinstance(exc, Exception) else None,
+                ) from exc
+            caps.add(Capability.STREAM_RECEIVE)
+            caps.add(Capability.RECEIVE)
+
+        if self._n_tx > 0:
+            try:
                 self._tx_stream = self._device.setupStream(
                     _SOAPY_TX, fmt, [self._config.tx_channel]
                 )
-        except Exception as exc:
-            self._close_all()
-            raise BabelRadioError(
-                ErrorCode.STREAM_ERROR,
-                f"failed to setup SoapySDR stream: {exc}",
-                cause=exc if isinstance(exc, Exception) else None,
-            ) from exc
+            except Exception as exc:
+                self._close_all()
+                raise BabelRadioError(
+                    ErrorCode.STREAM_ERROR,
+                    f"failed to setup SoapySDR TX stream: {exc}",
+                    cause=exc if isinstance(exc, Exception) else None,
+                ) from exc
+            caps.add(Capability.STREAM_TRANSMIT)
+            caps.add(Capability.TRANSMIT)
+
+        if self._rx_stream is not None and self._tx_stream is not None:
+            caps.add(Capability.FULL_DUPLEX)
+        elif self._rx_stream is not None or self._tx_stream is not None:
+            caps.add(Capability.HALF_DUPLEX)
+
+        self._caps = frozenset(caps)
 
     def _activate_streams(self) -> None:
         assert self._device is not None
+        activated: list[Any] = []
         try:
             if self._rx_stream is not None:
                 self._device.activateStream(self._rx_stream)
+                activated.append(self._rx_stream)
             if self._tx_stream is not None:
                 self._device.activateStream(self._tx_stream)
+                activated.append(self._tx_stream)
         except Exception as exc:
+            for stream in activated:
+                with contextlib.suppress(Exception):
+                    self._device.deactivateStream(stream)
+            self._close_all()
             raise BabelRadioError(
                 ErrorCode.STREAM_ERROR,
                 f"failed to activate SoapySDR stream: {exc}",
@@ -311,10 +354,7 @@ class SoapySDRBackend(RadioBackend):
     def _close_all(self) -> None:
         if self._device is not None:
             self._deactivate_streams()
-            for stream, _closer in (
-                (self._rx_stream, "closeStream"),
-                (self._tx_stream, "closeStream"),
-            ):
+            for stream in (self._rx_stream, self._tx_stream):
                 if stream is None:
                     continue
                 with contextlib.suppress(Exception):
@@ -330,6 +370,11 @@ class SoapySDRBackend(RadioBackend):
         self._rx_stream = None
         self._tx_stream = None
         self._device = None
+        self._n_rx = 0
+        self._n_tx = 0
+        self._device_driver = ""
+        self._device_label = ""
+        self._fallback_clock_ns = 0
         self._caps = frozenset({Capability.HARDWARE})
 
     def _do_transmit(self, frame: Frame) -> None:
@@ -369,6 +414,59 @@ class SoapySDRBackend(RadioBackend):
                 cause=exc if isinstance(exc, Exception) else None,
             ) from exc
 
+    def _timestamp_from_stream_result(
+        self, sr: Any, num_read: int
+    ) -> tuple[TimestampNs, dict[str, Any]]:
+        flags = int(getattr(sr, "flags", 0) or 0)
+        time_ns = getattr(sr, "timeNs", None)
+        has_time = bool(flags & _SOAPY_HAS_TIME) and time_ns is not None
+        meta: dict[str, Any] = {
+            "backend": "soapysdr",
+            "driver": self._device_driver,
+            "center_freq_hz": self._config.center_freq_hz,
+            "format": _SOAPY_CF32,
+            "stream_flags": flags,
+        }
+        if has_time:
+            meta["timestamp_source"] = "hardware"
+            meta["timestamp_valid"] = True
+            return TimestampNs(int(time_ns or 0)), meta
+        self._fallback_clock_ns += int(num_read / self._config.sample_rate_hz * 1e9)
+        meta["timestamp_source"] = "monotonic_fallback"
+        meta["timestamp_valid"] = False
+        return TimestampNs(self._fallback_clock_ns), meta
+
+    def _validate_tx_block(self, block: SampleBlock) -> None:
+        if abs(block.sample_rate_hz - self._config.sample_rate_hz) > 1e-3:
+            raise BabelRadioError(
+                ErrorCode.CONFIG_INVALID,
+                "TX SampleBlock sample_rate_hz does not match device configuration",
+                details={
+                    "block_rate": block.sample_rate_hz,
+                    "device_rate": self._config.sample_rate_hz,
+                },
+            )
+        try:
+            ch = int(block.channel_id)
+        except (TypeError, ValueError):
+            ch = None
+        if ch is not None and ch != self._config.tx_channel:
+            raise BabelRadioError(
+                ErrorCode.CONFIG_INVALID,
+                "TX SampleBlock channel_id does not match configured tx_channel",
+                details={
+                    "channel_id": block.channel_id,
+                    "tx_channel": self._config.tx_channel,
+                },
+            )
+        for i, s in enumerate(block.samples):
+            if not (math.isfinite(s.real) and math.isfinite(s.imag)):
+                raise BabelRadioError(
+                    ErrorCode.INVALID_SAMPLE,
+                    f"TX sample {i} contains NaN or infinity",
+                    details={"index": i, "real": s.real, "imag": s.imag},
+                )
+
     def _do_receive_samples(
         self,
         num_samples: int,
@@ -406,18 +504,13 @@ class SoapySDRBackend(RadioBackend):
             return None
         data = bytes(buf[: n * 8])
         samples = cf32_bytes_to_complex(data)
-        self._clock_ns += int(n / self._config.sample_rate_hz * 1e9)
+        ts, meta = self._timestamp_from_stream_result(sr, n)
         return SampleBlock(
             samples=samples,
             sample_rate_hz=self._config.sample_rate_hz,
-            timestamp_ns=TimestampNs(self._clock_ns),
+            timestamp_ns=ts,
             channel_id=str(self._config.rx_channel),
-            metadata={
-                "backend": "soapysdr",
-                "driver": self._device_driver,
-                "center_freq_hz": self._config.center_freq_hz,
-                "format": _SOAPY_CF32,
-            },
+            metadata=meta,
         )
 
     def _do_transmit_samples(self, block: SampleBlock) -> None:
@@ -426,6 +519,7 @@ class SoapySDRBackend(RadioBackend):
                 ErrorCode.CAPABILITY_MISSING,
                 "TX stream not available on this device",
             )
+        self._validate_tx_block(block)
         buf = complex_to_cf32_bytes(block.samples)
         mv = bytearray(buf)
         try:
