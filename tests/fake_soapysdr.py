@@ -17,8 +17,10 @@ SOAPY_SDR_STREAM_ERROR = -5
 
 
 class StreamResult:
-    def __init__(self, ret: int) -> None:
+    def __init__(self, ret: int, flags: int = 0, timeNs: int = 0) -> None:
         self.ret = ret
+        self.flags = flags
+        self.timeNs = timeNs
 
 
 class FakeStream:
@@ -38,6 +40,11 @@ class Device:
     write_behavior: str = "ok"
     written: list[bytes] = []
     rx_pattern_phase = 0
+    provide_hw_time = False
+    hw_time_ns = 1_000_000_000
+    setup_rx_fail = False
+    setup_tx_fail = False
+    activate_fail = False
 
     def __init__(self, args: Any = None) -> None:
         if Device.fail_open:
@@ -88,11 +95,17 @@ class Device:
 
     def setupStream(self, direction: int, fmt: str, channels: list[int]) -> FakeStream:
         assert fmt == "CF32"
+        if direction == SOAPY_SDR_RX and Device.setup_rx_fail:
+            raise RuntimeError("simulated RX setup failure")
+        if direction == SOAPY_SDR_TX and Device.setup_tx_fail:
+            raise RuntimeError("simulated TX setup failure")
         stream = FakeStream(direction, channels[0])
         self._streams.append(stream)
         return stream
 
     def activateStream(self, stream: FakeStream) -> int:
+        if Device.activate_fail:
+            raise RuntimeError("simulated activate failure")
         stream.active = True
         return 0
 
@@ -125,7 +138,9 @@ class Device:
             n = Device.rx_pattern_phase + i
             struct.pack_into("<ff", buf, i * 8, float(n), 0.5)
         Device.rx_pattern_phase += numElems
-        return StreamResult(numElems)
+        if Device.provide_hw_time:
+            return StreamResult(numElems, flags=1 << 2, timeNs=Device.hw_time_ns)
+        return StreamResult(numElems, flags=0, timeNs=0)
 
     def writeStream(
         self,
@@ -168,6 +183,11 @@ def install_fake_soapysdr() -> None:
     Device.write_behavior = "ok"
     Device.written = []
     Device.rx_pattern_phase = 0
+    Device.provide_hw_time = False
+    Device.hw_time_ns = 1_000_000_000
+    Device.setup_rx_fail = False
+    Device.setup_tx_fail = False
+    Device.activate_fail = False
 
 
 def uninstall_fake_soapysdr() -> None:
